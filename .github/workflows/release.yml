@@ -55,7 +55,7 @@ jobs:
             xz-utils
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -128,7 +128,7 @@ jobs:
             --output appimage
 
       - name: Upload Ubuntu/Generic artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages-deb-tarball-appimage
           path: dist/*
@@ -161,7 +161,7 @@ jobs:
             gzip
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -223,7 +223,7 @@ jobs:
           cp -v "$RPM_TOPDIR"/RPMS/x86_64/dbased-*.rpm "dist/dbased-${VERSION}-1.x86_64.rpm"
 
       - name: Upload RPM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages-rpm
           path: dist/*.rpm
@@ -250,7 +250,7 @@ jobs:
             rust
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Determine release version & build Arch package
         run: |
@@ -268,7 +268,7 @@ jobs:
           cp -v dbased-"${VERSION}"-*.pkg.tar.zst dist/
 
       - name: Upload Arch artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages-arch
           path: dist/*.pkg.tar.zst
@@ -283,7 +283,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Determine release version
         id: version
@@ -326,7 +326,7 @@ jobs:
             "${APP_ID}"
 
       - name: Upload Flatpak artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages-flatpak
           path: dist/*.flatpak
@@ -348,7 +348,7 @@ jobs:
       contents: write
     steps:
       - name: Download all build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -360,7 +360,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -387,7 +387,7 @@ jobs:
             openssh
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate AUR secrets
         env:
