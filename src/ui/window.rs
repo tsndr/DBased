@@ -1,4 +1,4 @@
-use crate::db::models::BackendEvent;
+use crate::db::models::{BackendCommand, BackendEvent};
 use crate::db::spawn_db_worker;
 use crate::ui::connection_page::ConnectionPage;
 use crate::ui::sidebar::WorkspaceSidebar;
@@ -23,7 +23,7 @@ pub fn build_main_window(app: &adw::Application) -> adw::ApplicationWindow {
 
     let conn_page = ConnectionPage::new(cmd_tx.clone(), show_toast.clone());
     let sidebar = WorkspaceSidebar::new(cmd_tx.clone());
-    let workspace_content = WorkspaceContent::new(cmd_tx, show_toast.clone());
+    let workspace_content = WorkspaceContent::new(cmd_tx.clone(), show_toast.clone());
 
     let workspace_split = adw::NavigationSplitView::builder()
         .sidebar(&sidebar.page)
@@ -46,6 +46,17 @@ pub fn build_main_window(app: &adw::Application) -> adw::ApplicationWindow {
         .default_height(800)
         .content(&toast_overlay)
         .build();
+
+    // Disconnect and close the worker command channel when the window closes so pools,
+    // SSH tunnels, worker threads, and the local event loop exit cleanly.
+    {
+        let cmd_tx_close = cmd_tx.clone();
+        window.connect_close_request(move |_| {
+            let _ = cmd_tx_close.send_blocking(BackendCommand::Disconnect);
+            cmd_tx_close.close();
+            gtk::glib::Propagation::Proceed
+        });
+    }
 
     // Listen for BackendEvent messages on the GTK main loop
     let window_weak = window.downgrade();
@@ -102,6 +113,7 @@ pub(crate) fn handle_backend_event<F>(
             conn_page.set_busy(false, "");
             workspace_content.clear_table_tabs();
             workspace_content.query_tab.clear();
+            workspace_content.content_tab.set_engine(engine);
             workspace_content.structure_tab.set_engine(engine);
             workspace_content
                 .users_tab
@@ -124,6 +136,7 @@ pub(crate) fn handle_backend_event<F>(
             root_stack.set_visible_child_name("workspace");
         }
         BackendEvent::Disconnected => {
+            conn_page.set_busy(false, "");
             sidebar.clear();
             workspace_content.clear_all();
             root_stack.set_visible_child_name("connection");
@@ -335,6 +348,7 @@ pub(crate) fn handle_backend_event<F>(
         },
         BackendEvent::Error(err) => {
             conn_page.set_busy(false, "");
+            workspace_content.content_tab.on_backend_error();
             if let Some(win) = window {
                 show_error_dialog(win, "Database Error", &err);
             }
@@ -595,7 +609,13 @@ mod tests {
                 "RelationsTab should be cleared when switching databases"
             );
 
-            // Disconnect: sidebar current_database and current_table must be cleared
+            // Simulate busy spinner before disconnect as well
+            conn_page.set_busy(true, "Connecting...");
+            assert!(conn_page.is_spinner_visible());
+            assert!(conn_page.is_spinner_spinning());
+
+            // Disconnect: sidebar current_database and current_table must be cleared,
+            // and the connection page spinner must be stopped and hidden.
             handle_backend_event(
                 BackendEvent::Disconnected,
                 &conn_page,
@@ -604,6 +624,10 @@ mod tests {
                 &root_stack,
                 None,
                 &|_| {},
+            );
+            assert!(
+                !conn_page.is_spinner_visible() && !conn_page.is_spinner_spinning(),
+                "Connection spinner must be stopped and hidden after Disconnected"
             );
             assert!(
                 sidebar.current_database().is_empty(),
@@ -669,13 +693,10 @@ mod tests {
             let temp_cfg =
                 std::env::temp_dir().join(format!("dbased-screenshots-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&temp_cfg);
-            std::fs::create_dir_all(&temp_cfg).expect("Failed to create temp config dir");
-            // SAFETY: single-threaded GTK test runner
-            unsafe {
-                std::env::set_var("XDG_CONFIG_HOME", &temp_cfg);
-            }
+            let creds_dir = temp_cfg.join("dbased");
+            std::fs::create_dir_all(&creds_dir).expect("Failed to create temp config dir");
 
-            let store = BookmarkStore::new();
+            let store = BookmarkStore::with_path(creds_dir.join("bookmarks.toml"));
             let bookmarks = vec![
                 ConnectionBookmark {
                     id: "bm-1".to_string(),
@@ -735,8 +756,6 @@ mod tests {
                 },
             ];
             let _ = store.save_all(&bookmarks);
-            let creds_dir = temp_cfg.join("dbased");
-            let _ = std::fs::create_dir_all(&creds_dir);
             let _ = std::fs::write(
                 creds_dir.join(".credentials.toml"),
                 "[entries.bm-1]\ndb_password = \"prod-ro-secret-2026\"\nssh_secret = \"ed25519-key-passphrase\"\n",
@@ -799,7 +818,7 @@ mod tests {
             let toast_overlay = adw::ToastOverlay::new();
             let root_stack = gtk::Stack::new();
 
-            let conn_page = ConnectionPage::new(cmd_tx.clone(), |_| {});
+            let conn_page = ConnectionPage::new_with_store(store, cmd_tx.clone(), |_| {});
             let sidebar = WorkspaceSidebar::new(cmd_tx.clone());
             let workspace_content = WorkspaceContent::new(cmd_tx, |_| {});
 

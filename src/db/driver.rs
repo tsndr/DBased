@@ -110,6 +110,60 @@ pub fn quote_pg_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
+/// Quote an identifier using the appropriate quoting style for `engine`.
+pub fn quote_ident_for_engine(engine: DbEngine, ident: &str) -> String {
+    match engine {
+        DbEngine::MySql => quote_mysql_ident(ident),
+        DbEngine::Postgres => quote_pg_ident(ident),
+    }
+}
+
+/// Quote a MySQL database name for `GRANT`/`REVOKE ... ON db.*` statements,
+/// escaping wildcard characters (`_`, `%`, and `\`) so grants apply literally
+/// to the target database rather than matching wildcard patterns.
+pub fn quote_mysql_grant_db(db: &str) -> String {
+    let mut escaped = String::with_capacity(db.len() + 4);
+    for ch in db.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '_' => escaped.push_str("\\_"),
+            '%' => escaped.push_str("\\%"),
+            _ => escaped.push(ch),
+        }
+    }
+    quote_mysql_ident(&escaped)
+}
+
+/// Validate a foreign-key referential action against the SQL standard allowlist.
+pub fn validate_fk_action(action: &str) -> Result<&'static str> {
+    match action.trim().to_ascii_uppercase().as_str() {
+        "NO ACTION" => Ok("NO ACTION"),
+        "RESTRICT" => Ok("RESTRICT"),
+        "CASCADE" => Ok("CASCADE"),
+        "SET NULL" => Ok("SET NULL"),
+        "SET DEFAULT" => Ok("SET DEFAULT"),
+        other => Err(anyhow::anyhow!(
+            "Unsupported foreign key referential action '{}'",
+            other
+        )),
+    }
+}
+
+/// Choose a PostgreSQL dollar-quote delimiter guaranteed not to collide with `body`.
+pub fn pg_dollar_quote_tag(body: &str) -> String {
+    if !body.contains("$$") {
+        return "$$".to_string();
+    }
+    let mut n = 0usize;
+    loop {
+        let tag = format!("$dbased_{}$", n);
+        if !body.contains(&tag) {
+            return tag;
+        }
+        n += 1;
+    }
+}
+
 /// Escape a SQL string literal value safely (standard SQL / PostgreSQL).
 pub fn escape_sql_literal(val: &DbValue) -> String {
     escape_sql_literal_for_engine(DbEngine::Postgres, val)
@@ -231,5 +285,33 @@ mod tests {
         assert!(is_row_returning_query("SHOW TABLES"));
         assert!(!is_row_returning_query("UPDATE users SET name = 'Bob'"));
         assert!(!is_row_returning_query("DELETE FROM users WHERE id = 1"));
+    }
+
+    #[test]
+    fn test_grant_db_escaping_fk_validation_and_dollar_quotes() {
+        assert_eq!(
+            quote_ident_for_engine(DbEngine::MySql, "my`col"),
+            "`my``col`"
+        );
+        assert_eq!(
+            quote_ident_for_engine(DbEngine::Postgres, "userId"),
+            "\"userId\""
+        );
+        assert_eq!(quote_mysql_grant_db("shop_db"), "`shop\\_db`");
+        assert_eq!(quote_mysql_grant_db("100%_a\\b"), "`100\\%\\_a\\\\b`");
+
+        assert_eq!(validate_fk_action("cascade").unwrap(), "CASCADE");
+        assert_eq!(validate_fk_action("  SET NULL ").unwrap(), "SET NULL");
+        assert!(validate_fk_action("CASCADE; DROP TABLE users").is_err());
+
+        assert_eq!(pg_dollar_quote_tag("CREATE TYPE t AS ENUM ('a', 'b');"), "$$");
+        assert_eq!(
+            pg_dollar_quote_tag("CREATE TYPE t AS ENUM ('price$$');"),
+            "$dbased_0$"
+        );
+        assert_eq!(
+            pg_dollar_quote_tag("$$ and $dbased_0$"),
+            "$dbased_1$"
+        );
     }
 }

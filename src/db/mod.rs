@@ -15,8 +15,9 @@ use anyhow::Result;
 use async_channel::{Receiver, Sender};
 
 struct ActiveSession {
-    _tunnel: Option<SshTunnel>,
+    // Drop the database driver/pools before tearing down the SSH tunnel.
     driver: Box<dyn DatabaseDriver>,
+    _tunnel: Option<SshTunnel>,
     cached_tables: Vec<String>,
 }
 

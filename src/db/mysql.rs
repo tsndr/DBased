@@ -1,7 +1,7 @@
 use crate::config::bookmarks::DbEngine;
 use crate::db::driver::{
-    DatabaseDriver, escape_sql_literal, escape_sql_literal_for_engine, is_row_returning_query,
-    quote_mysql_ident, truncate_sql_preview,
+    DatabaseDriver, escape_sql_literal_for_engine, is_row_returning_query, quote_mysql_grant_db,
+    quote_mysql_ident, truncate_sql_preview, validate_fk_action,
 };
 use crate::db::models::*;
 use anyhow::{Context, Result, anyhow};
@@ -84,19 +84,165 @@ impl MySqlDriver {
         Ok(write_guard.1.clone())
     }
 
-    async fn reset_active_pool(&self, db_name: &str) {
-        let mut write_guard = self.active_pool.write().await;
-        let target = if db_name.trim().is_empty() {
-            write_guard.0.clone()
-        } else {
-            db_name.trim().to_string()
-        };
-        if let Ok(new_pool) =
-            Self::create_pool(&self.host, self.port, &self.username, &self.password, &target).await
-        {
-            let (_, old_pool) = std::mem::replace(&mut *write_guard, (target, new_pool));
-            old_pool.close().await;
+    fn is_create_view_ddl(raw_ddl: &str) -> bool {
+        let header = raw_ddl.lines().next().unwrap_or(raw_ddl).trim();
+        let upper = header.to_ascii_uppercase();
+        if upper.starts_with("CREATE TABLE") || upper.starts_with("CREATE TEMPORARY TABLE") {
+            return false;
         }
+        let before_as = upper.split(" AS ").next().unwrap_or(&upper);
+        before_as.starts_with("CREATE ") && before_as.contains(" VIEW ")
+    }
+
+    fn execute_tx_statements(
+        pool: MySqlPool,
+        stmts: Vec<String>,
+        err_context: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<u64>> + Send>> {
+        Box::pin(async move {
+            let mut tx = pool
+                .begin()
+                .await
+                .with_context(|| format!("Failed to start transaction ({})", err_context))?;
+            let mut affected = 0u64;
+            for sql in &stmts {
+                let res = sqlx::Executor::execute(&mut *tx, sqlx::raw_sql(sql))
+                    .await
+                    .with_context(|| err_context.clone())?;
+                affected += res.rows_affected();
+            }
+            tx.commit()
+                .await
+                .with_context(|| format!("Failed to commit transaction ({})", err_context))?;
+            Ok(affected)
+        })
+    }
+
+    fn truncate_table_on_pool(
+        pool: MySqlPool,
+        fq_table: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+        Box::pin(async move {
+            let mut conn = pool.acquire().await?;
+            if let Err(e) =
+                sqlx::Executor::execute(&mut *conn, sqlx::raw_sql("SET FOREIGN_KEY_CHECKS = 0"))
+                    .await
+            {
+                let _ = conn.close().await;
+                return Err(e)
+                    .with_context(|| format!("Failed to disable FK checks for {}", fq_table));
+            }
+            let truncate_sql = format!("TRUNCATE TABLE {}", fq_table);
+            let res = sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(&truncate_sql)).await;
+            if sqlx::Executor::execute(&mut *conn, sqlx::raw_sql("SET FOREIGN_KEY_CHECKS = 1"))
+                .await
+                .is_err()
+            {
+                let _ = conn.close().await;
+            }
+            res.with_context(|| format!("Failed to truncate table {}", fq_table))?;
+            Ok(())
+        })
+    }
+
+    fn insert_rows_batch_on_pool(
+        pool: MySqlPool,
+        fq_table: String,
+        insert_sql: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+        Box::pin(async move {
+            let mut conn = pool.acquire().await?;
+            let setup_sql = "SET @__dbased_old_sql_mode := @@SESSION.sql_mode;\nSET FOREIGN_KEY_CHECKS = 0;\nSET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO';";
+            if let Err(e) = sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(setup_sql)).await {
+                let _ = conn.close().await;
+                return Err(anyhow!(
+                    "Failed to prepare session for insert into {}: {}",
+                    fq_table,
+                    e
+                ));
+            }
+            let insert_res = sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(&insert_sql)).await;
+            let restore_sql =
+                "SET SESSION sql_mode = @__dbased_old_sql_mode;\nSET FOREIGN_KEY_CHECKS = 1;";
+            if sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(restore_sql))
+                .await
+                .is_err()
+            {
+                let _ = conn.close().await;
+            }
+            if let Err(e) = insert_res {
+                return Err(anyhow!(
+                    "Failed to insert batch into {}: {}\n\nStatement: {}",
+                    fq_table,
+                    e,
+                    truncate_sql_preview(&insert_sql, 240)
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    fn execute_sql_batch_on_pool(
+        pool: MySqlPool,
+        db_name: String,
+        statements: Vec<String>,
+        legacy_no_backslash_escapes: bool,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+        Box::pin(async move {
+            let sql_mode_stmt = if legacy_no_backslash_escapes {
+                "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO,NO_BACKSLASH_ESCAPES';"
+            } else {
+                "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO';"
+            };
+            let mut conn = pool.acquire().await?;
+            let setup_sql = format!(
+                "SET @__dbased_old_sql_mode := @@SESSION.sql_mode;\nSET FOREIGN_KEY_CHECKS = 0;\n{}",
+                sql_mode_stmt
+            );
+            if let Err(e) = sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(&setup_sql)).await {
+                let _ = conn.close().await;
+                return Err(anyhow!(
+                    "Failed to prepare SQL import session in '{}': {}",
+                    if db_name.is_empty() { "(default)" } else { &db_name },
+                    e
+                ));
+            }
+
+            let mut batch_err: Option<anyhow::Error> = None;
+            for stmt in &statements {
+                let trimmed = stmt.trim().trim_end_matches(';').trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let upper = trimmed.to_ascii_uppercase();
+                if upper.starts_with("SET FOREIGN_KEY_CHECKS") {
+                    continue;
+                }
+                if let Err(e) = sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(trimmed)).await {
+                    batch_err = Some(anyhow!(
+                        "SQL error in database '{}': {}\n\nStatement: {}",
+                        if db_name.is_empty() { "(default)" } else { &db_name },
+                        e,
+                        truncate_sql_preview(trimmed, 240)
+                    ));
+                    break;
+                }
+            }
+
+            let restore_sql =
+                "SET SESSION sql_mode = @__dbased_old_sql_mode;\nSET FOREIGN_KEY_CHECKS = 1;";
+            if sqlx::Executor::execute(&mut *conn, sqlx::raw_sql(restore_sql))
+                .await
+                .is_err()
+            {
+                let _ = conn.close().await;
+            }
+
+            if let Some(err) = batch_err {
+                return Err(err);
+            }
+            Ok(())
+        })
     }
 
     fn qualified_table(db_name: &str, table: &str) -> String {
@@ -216,7 +362,9 @@ impl MySqlDriver {
         Ok(format!("DELETE FROM {} WHERE {}", fq_table, where_part))
     }
 
-    fn format_add_relation_stmt(db_name: &str, table: &str, fk: &NewForeignKey) -> String {
+    fn format_add_relation_stmt(db_name: &str, table: &str, fk: &NewForeignKey) -> Result<String> {
+        let on_delete = validate_fk_action(&fk.on_delete)?;
+        let on_update = validate_fk_action(&fk.on_update)?;
         let fq_table = Self::qualified_table(db_name, table);
         let fq_ref_table = Self::qualified_table(db_name, &fk.referenced_table);
         let constraint_clause = if fk.constraint_name.trim().is_empty() {
@@ -224,16 +372,16 @@ impl MySqlDriver {
         } else {
             format!("CONSTRAINT {} ", quote_mysql_ident(fk.constraint_name.trim()))
         };
-        format!(
+        Ok(format!(
             "ALTER TABLE {} ADD {}FOREIGN KEY ({}) REFERENCES {} ({}) ON DELETE {} ON UPDATE {}",
             fq_table,
             constraint_clause,
             quote_mysql_ident(&fk.column_name),
             fq_ref_table,
             quote_mysql_ident(&fk.referenced_column),
-            fk.on_delete,
-            fk.on_update
-        )
+            on_delete,
+            on_update
+        ))
     }
 
     fn format_drop_relation_stmt(db_name: &str, table: &str, constraint_name: &str) -> String {
@@ -479,8 +627,8 @@ impl MySqlDriver {
             .unwrap_or("%");
         Ok(format!(
             "{}@{}",
-            escape_sql_literal(&DbValue::Text(user.to_string())),
-            escape_sql_literal(&DbValue::Text(h.to_string()))
+            Self::escape_mysql_literal(&DbValue::Text(user.to_string())),
+            Self::escape_mysql_literal(&DbValue::Text(h.to_string()))
         ))
     }
 
@@ -523,7 +671,7 @@ impl MySqlDriver {
         let mut stmts = vec![format!(
             "CREATE USER {} IDENTIFIED BY {}",
             account,
-            escape_sql_literal(&DbValue::Text(spec.password.clone()))
+            Self::escape_mysql_literal(&DbValue::Text(spec.password.clone()))
         )];
 
         if !privs.is_empty() {
@@ -556,7 +704,7 @@ impl MySqlDriver {
                 stmts.push(format!(
                     "ALTER USER {} IDENTIFIED BY {}",
                     new_account,
-                    escape_sql_literal(&DbValue::Text(pwd.clone()))
+                    Self::escape_mysql_literal(&DbValue::Text(pwd.clone()))
                 ));
             }
         }
@@ -595,7 +743,7 @@ impl MySqlDriver {
             return Err(anyhow!("Database name cannot be empty"));
         }
         let privs = Self::sanitize_privileges(&spec.privileges, MYSQL_DB_PRIVILEGES)?;
-        let quoted_db = quote_mysql_ident(db);
+        let quoted_db = quote_mysql_grant_db(db);
 
         let mut stmts = vec![
             format!("REVOKE ALL PRIVILEGES ON {}.* FROM {}", quoted_db, account),
@@ -628,7 +776,7 @@ impl MySqlDriver {
         if db.is_empty() {
             return Err(anyhow!("Database name cannot be empty"));
         }
-        let quoted_db = quote_mysql_ident(db);
+        let quoted_db = quote_mysql_grant_db(db);
         Ok(vec![
             format!("REVOKE ALL PRIVILEGES ON {}.* FROM {}", quoted_db, account),
             format!("REVOKE GRANT OPTION ON {}.* FROM {}", quoted_db, account),
@@ -827,7 +975,11 @@ impl DatabaseDriver for MySqlDriver {
                     .fetch_all(&fallback_pool)
                     .await
                     .context("Failed to list MySQL databases")?;
-                *self.active_pool.write().await = (String::new(), fallback_pool);
+                let (_, old_pool) = std::mem::replace(
+                    &mut *self.active_pool.write().await,
+                    (String::new(), fallback_pool),
+                );
+                old_pool.close().await;
                 rows
             }
         };
@@ -863,7 +1015,7 @@ impl DatabaseDriver for MySqlDriver {
              FROM information_schema.TABLES \
              WHERE TABLE_SCHEMA = {} \
              ORDER BY TABLE_NAME",
-            escape_sql_literal(&DbValue::Text(db_name.to_string()))
+            Self::escape_mysql_literal(&DbValue::Text(db_name.to_string()))
         );
         let rows = sqlx::raw_sql(&sql)
             .fetch_all(&pool)
@@ -884,13 +1036,27 @@ impl DatabaseDriver for MySqlDriver {
 
     async fn get_table_structure(&self, db_name: &str, table: &str) -> Result<Vec<ColumnInfo>> {
         let pool = self.pool_for_db(db_name).await?;
+        let escaped_db = Self::escape_mysql_literal(&DbValue::Text(db_name.to_string()));
+        let escaped_table = Self::escape_mysql_literal(&DbValue::Text(table.to_string()));
         let sql = format!(
-            "SELECT ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA \
-             FROM information_schema.COLUMNS \
-             WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} \
-             ORDER BY ORDINAL_POSITION",
-            escape_sql_literal(&DbValue::Text(db_name.to_string())),
-            escape_sql_literal(&DbValue::Text(table.to_string()))
+            "SELECT \
+                c.ORDINAL_POSITION, \
+                c.COLUMN_NAME, \
+                c.COLUMN_TYPE, \
+                c.IS_NULLABLE, \
+                CASE WHEN EXISTS ( \
+                    SELECT 1 FROM information_schema.STATISTICS s \
+                    WHERE s.TABLE_SCHEMA = c.TABLE_SCHEMA \
+                      AND s.TABLE_NAME = c.TABLE_NAME \
+                      AND s.INDEX_NAME = 'PRIMARY' \
+                      AND s.COLUMN_NAME = c.COLUMN_NAME \
+                ) THEN 'PRI' ELSE '' END AS IS_PK, \
+                c.COLUMN_DEFAULT, \
+                c.EXTRA \
+             FROM information_schema.COLUMNS c \
+             WHERE c.TABLE_SCHEMA = {} AND c.TABLE_NAME = {} \
+             ORDER BY c.ORDINAL_POSITION",
+            escaped_db, escaped_table
         );
         let rows = sqlx::raw_sql(&sql)
             .fetch_all(&pool)
@@ -984,8 +1150,8 @@ impl DatabaseDriver for MySqlDriver {
              FROM information_schema.STATISTICS \
              WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} \
              ORDER BY CASE WHEN INDEX_NAME = 'PRIMARY' THEN 0 ELSE 1 END, INDEX_NAME, SEQ_IN_INDEX",
-            escape_sql_literal(&DbValue::Text(db_name.to_string())),
-            escape_sql_literal(&DbValue::Text(table.to_string()))
+            Self::escape_mysql_literal(&DbValue::Text(db_name.to_string())),
+            Self::escape_mysql_literal(&DbValue::Text(table.to_string()))
         );
         let rows = sqlx::raw_sql(&sql)
             .fetch_all(&pool)
@@ -1154,26 +1320,19 @@ impl DatabaseDriver for MySqlDriver {
         if updates.is_empty() {
             return Ok(0);
         }
-        let mut stmts = Vec::with_capacity(updates.len() + 2);
-        stmts.push("BEGIN".to_string());
+        let mut stmts = Vec::with_capacity(updates.len());
         for upd in updates {
             if let Some(sql) = Self::format_update_row_stmt(db_name, table, upd)? {
                 stmts.push(sql);
             }
         }
-        if stmts.len() == 1 {
+        if stmts.is_empty() {
             return Ok(0);
         }
-        stmts.push("COMMIT".to_string());
-        let batch_sql = stmts.join(";\n");
 
         let pool = self.pool_for_db(db_name).await?;
-        let res = sqlx::raw_sql(&batch_sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to update row(s) in {}.{}", db_name, table))?;
-
-        Ok(res.rows_affected())
+        let ctx = format!("Failed to update row(s) in {}.{}", db_name, table);
+        Self::execute_tx_statements(pool, stmts, ctx).await
     }
 
     async fn insert_row(
@@ -1200,21 +1359,14 @@ impl DatabaseDriver for MySqlDriver {
         if pks.is_empty() {
             return Ok(0);
         }
-        let mut stmts = Vec::with_capacity(pks.len() + 2);
-        stmts.push("BEGIN".to_string());
+        let mut stmts = Vec::with_capacity(pks.len());
         for pk in pks {
             stmts.push(Self::format_delete_row_stmt(db_name, table, pk)?);
         }
-        stmts.push("COMMIT".to_string());
-        let batch_sql = stmts.join(";\n");
 
         let pool = self.pool_for_db(db_name).await?;
-        let res = sqlx::raw_sql(&batch_sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to delete row(s) from {}.{}", db_name, table))?;
-
-        Ok(res.rows_affected())
+        let ctx = format!("Failed to delete row(s) from {}.{}", db_name, table);
+        Self::execute_tx_statements(pool, stmts, ctx).await
     }
 
     async fn get_relations(&self, db_name: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
@@ -1260,7 +1412,7 @@ impl DatabaseDriver for MySqlDriver {
 
     async fn add_relation(&self, db_name: &str, table: &str, fk: &NewForeignKey) -> Result<()> {
         let pool = self.pool_for_db(db_name).await?;
-        let sql = Self::format_add_relation_stmt(db_name, table, fk);
+        let sql = Self::format_add_relation_stmt(db_name, table, fk)?;
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
@@ -1373,12 +1525,13 @@ impl DatabaseDriver for MySqlDriver {
 
     async fn create_user(&self, spec: &CreateUserSpec) -> Result<()> {
         let pool = self.pool_for_db("").await?;
+        let account = Self::format_account(&spec.username, spec.host.as_deref())?;
         let stmts = Self::format_create_user_stmts(spec)?;
         for sql in stmts {
             sqlx::raw_sql(&sql)
                 .execute(&pool)
                 .await
-                .with_context(|| format!("Failed to execute: {}", sql))?;
+                .with_context(|| format!("Failed to create user {}", account))?;
         }
         let _ = sqlx::raw_sql("FLUSH PRIVILEGES").execute(&pool).await;
         Ok(())
@@ -1386,6 +1539,7 @@ impl DatabaseDriver for MySqlDriver {
 
     async fn update_user(&self, spec: &UpdateUserSpec) -> Result<()> {
         let pool = self.pool_for_db("").await?;
+        let account = Self::format_account(&spec.new_username, spec.new_host.as_deref())?;
         let stmts = Self::format_update_user_stmts(spec)?;
         for sql in stmts {
             if let Err(e) = sqlx::raw_sql(&sql).execute(&pool).await {
@@ -1393,7 +1547,7 @@ impl DatabaseDriver for MySqlDriver {
                 if sql.starts_with("REVOKE ") && err_str.contains("no such grant") {
                     continue;
                 }
-                return Err(e).with_context(|| format!("Failed to execute: {}", sql));
+                return Err(e).with_context(|| format!("Failed to update user {}", account));
             }
         }
         let _ = sqlx::raw_sql("FLUSH PRIVILEGES").execute(&pool).await;
@@ -1511,7 +1665,7 @@ impl DatabaseDriver for MySqlDriver {
             .trim()
             .trim_end_matches(';')
             .to_string();
-        let is_view = raw_ddl.to_ascii_uppercase().contains(" VIEW ");
+        let is_view = Self::is_create_view_ddl(&raw_ddl);
         let mut create_and_indexes_sql = String::new();
         if include_drop {
             if is_view {
@@ -1567,15 +1721,7 @@ impl DatabaseDriver for MySqlDriver {
     async fn truncate_table(&self, db_name: &str, table: &str) -> Result<()> {
         let pool = self.pool_for_db(db_name).await?;
         let fq_table = Self::qualified_table(db_name, table);
-        let sql = format!(
-            "SET FOREIGN_KEY_CHECKS = 0;\nTRUNCATE TABLE {};\nSET FOREIGN_KEY_CHECKS = 1;",
-            fq_table
-        );
-        sqlx::raw_sql(&sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to truncate table {}", fq_table))?;
-        Ok(())
+        Self::truncate_table_on_pool(pool, fq_table).await
     }
 
     async fn insert_rows_batch(
@@ -1605,19 +1751,7 @@ impl DatabaseDriver for MySqlDriver {
             quoted_cols.join(", "),
             tuple_list.join(", ")
         );
-        let wrapped_sql = format!(
-            "SET FOREIGN_KEY_CHECKS = 0;\nSET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO';\n{};\nSET FOREIGN_KEY_CHECKS = 1;",
-            insert_sql
-        );
-        if let Err(e) = sqlx::raw_sql(&wrapped_sql).execute(&pool).await {
-            self.reset_active_pool(db_name).await;
-            return Err(anyhow!(
-                "Failed to insert batch into {}: {}\n\nStatement: {}",
-                fq_table,
-                e,
-                truncate_sql_preview(&insert_sql, 240)
-            ));
-        }
+        Self::insert_rows_batch_on_pool(pool, fq_table, insert_sql).await?;
         Ok(rows.len() as u64)
     }
 
@@ -1648,37 +1782,13 @@ impl DatabaseDriver for MySqlDriver {
             return Ok(());
         }
         let pool = self.pool_for_db(db_name).await?;
-        let sql_mode_stmt = if legacy_no_backslash_escapes {
-            "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO,NO_BACKSLASH_ESCAPES';"
-        } else {
-            "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO';"
-        };
-
-        for stmt in statements {
-            let trimmed = stmt.trim().trim_end_matches(';').trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let upper = trimmed.to_ascii_uppercase();
-            if upper.starts_with("SET FOREIGN_KEY_CHECKS") {
-                continue;
-            }
-            let wrapped_sql = format!(
-                "SET FOREIGN_KEY_CHECKS = 0;\n{}\n{};\nSET FOREIGN_KEY_CHECKS = 1;",
-                sql_mode_stmt, trimmed
-            );
-            if let Err(e) = sqlx::raw_sql(&wrapped_sql).execute(&pool).await {
-                self.reset_active_pool(db_name).await;
-                return Err(anyhow!(
-                    "SQL error in database '{}': {}\n\nStatement: {}",
-                    if db_name.is_empty() { "(default)" } else { db_name },
-                    e,
-                    truncate_sql_preview(trimmed, 240)
-                ));
-            }
-        }
-
-        Ok(())
+        Self::execute_sql_batch_on_pool(
+            pool,
+            db_name.to_string(),
+            statements.to_vec(),
+            legacy_no_backslash_escapes,
+        )
+        .await
     }
 }
 
@@ -1877,9 +1987,9 @@ mod tests {
         assert_eq!(
             MySqlDriver::format_set_db_permissions_stmts(&db_perm).unwrap(),
             vec![
-                "REVOKE ALL PRIVILEGES ON `commerce_prod`.* FROM 'app_writer'@'localhost'",
-                "REVOKE GRANT OPTION ON `commerce_prod`.* FROM 'app_writer'@'localhost'",
-                "GRANT SELECT, INSERT, UPDATE ON `commerce_prod`.* TO 'app_writer'@'localhost'"
+                "REVOKE ALL PRIVILEGES ON `commerce\\_prod`.* FROM 'app_writer'@'localhost'",
+                "REVOKE GRANT OPTION ON `commerce\\_prod`.* FROM 'app_writer'@'localhost'",
+                "GRANT SELECT, INSERT, UPDATE ON `commerce\\_prod`.* TO 'app_writer'@'localhost'"
             ]
         );
     }
@@ -2027,7 +2137,7 @@ mod tests {
             on_update: "RESTRICT".to_string(),
         };
         assert_eq!(
-            MySqlDriver::format_add_relation_stmt("shop", "orders", &named_fk),
+            MySqlDriver::format_add_relation_stmt("shop", "orders", &named_fk).unwrap(),
             "ALTER TABLE `shop`.`orders` ADD CONSTRAINT `fk_orders_user` FOREIGN KEY (`user_id`) REFERENCES `shop`.`users` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT"
         );
 
@@ -2036,7 +2146,7 @@ mod tests {
             ..named_fk
         };
         assert_eq!(
-            MySqlDriver::format_add_relation_stmt("shop", "orders", &unnamed_fk),
+            MySqlDriver::format_add_relation_stmt("shop", "orders", &unnamed_fk).unwrap(),
             "ALTER TABLE `shop`.`orders` ADD FOREIGN KEY (`user_id`) REFERENCES `shop`.`users` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT"
         );
 
@@ -2120,6 +2230,50 @@ mod tests {
             count_sql3,
             "SELECT COUNT(*) FROM `shop`.`users` WHERE (CAST(`id` AS CHAR) LIKE '%50\\%\\_off\\\\\\\\%' OR CAST(`name` AS CHAR) LIKE '%50\\%\\_off\\\\\\\\%')"
         );
+    }
+
+    #[test]
+    fn test_mysql_user_backslash_escaping_fk_validation_and_view_detection() {
+        let create_spec = CreateUserSpec {
+            username: "app\\user".to_string(),
+            host: Some("127.0.0.1".to_string()),
+            password: "p@ss\\' OR 1=1 -- ".to_string(),
+            global_privileges: vec![],
+            with_grant_option: false,
+        };
+        assert_eq!(
+            MySqlDriver::format_create_user_stmts(&create_spec).unwrap(),
+            vec![
+                "CREATE USER 'app\\\\user'@'127.0.0.1' IDENTIFIED BY 'p@ss\\\\'' OR 1=1 -- '"
+            ]
+        );
+
+        let revoke_stmts =
+            MySqlDriver::format_revoke_db_permissions_stmts("alice", Some("%"), "shop_100%").unwrap();
+        assert_eq!(
+            revoke_stmts,
+            vec![
+                "REVOKE ALL PRIVILEGES ON `shop\\_100\\%`.* FROM 'alice'@'%'",
+                "REVOKE GRANT OPTION ON `shop\\_100\\%`.* FROM 'alice'@'%'"
+            ]
+        );
+
+        let bad_fk = NewForeignKey {
+            constraint_name: "fk_bad".to_string(),
+            column_name: "user_id".to_string(),
+            referenced_table: "users".to_string(),
+            referenced_column: "id".to_string(),
+            on_delete: "CASCADE; DROP TABLE users".to_string(),
+            on_update: "NO ACTION".to_string(),
+        };
+        assert!(MySqlDriver::format_add_relation_stmt("shop", "orders", &bad_fk).is_err());
+
+        assert!(!MySqlDriver::is_create_view_ddl(
+            "CREATE TABLE `events` (`id` int) COMMENT='page view log'"
+        ));
+        assert!(MySqlDriver::is_create_view_ddl(
+            "CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `active_users` AS select 1"
+        ));
     }
 }
 

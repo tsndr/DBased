@@ -37,6 +37,12 @@ impl WorkspaceContent {
         let structure_tab = StructureTab::new(cmd_tx.clone());
         let content_tab = ContentTab::new(cmd_tx.clone(), on_toast.clone());
         let relations_tab = RelationsTab::new(cmd_tx.clone());
+        {
+            let content_tab_for_jump = content_tab.clone();
+            relations_tab.set_on_jump_to_table(move |db, target_table| {
+                content_tab_for_jump.jump_to_table(db, target_table);
+            });
+        }
         let query_tab = QueryTab::new(cmd_tx.clone(), on_toast);
         let users_tab = UsersTab::new(cmd_tx);
 

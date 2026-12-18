@@ -39,8 +39,10 @@ const INDEX_HEADERS: &[&str] = &[
     "Actions",
 ];
 
-const INDEX_TYPES: &[&str] = &["INDEX", "UNIQUE", "PRIMARY", "FULLTEXT", "SPATIAL"];
-const INDEX_METHODS: &[&str] = &["Default", "BTREE", "HASH", "GIN", "GIST", "BRIN"];
+const MYSQL_INDEX_TYPES: &[&str] = &["INDEX", "UNIQUE", "PRIMARY", "FULLTEXT", "SPATIAL"];
+const PG_INDEX_TYPES: &[&str] = &["INDEX", "UNIQUE", "PRIMARY"];
+const MYSQL_INDEX_METHODS: &[&str] = &["Default", "BTREE", "HASH"];
+const PG_INDEX_METHODS: &[&str] = &["Default", "BTREE", "HASH", "GIN", "GIST", "BRIN"];
 
 const MYSQL_COLUMN_DATA_TYPES: &[&str] = &[
     "VARCHAR",
@@ -2199,6 +2201,13 @@ impl StructureTab {
             });
         }
 
+        {
+            let rebuild_holder = rebuild_holder.clone();
+            dialog.connect_closed(move |_| {
+                *rebuild_holder.borrow_mut() = None;
+            });
+        }
+
         dialog.present(Some(parent));
     }
 
@@ -2522,16 +2531,26 @@ impl StructureTab {
 
         let settings_group = adw::PreferencesGroup::new();
 
+        let engine = *self.current_engine.borrow();
+        let index_types: &'static [&'static str] = match engine {
+            DbEngine::MySql => MYSQL_INDEX_TYPES,
+            DbEngine::Postgres => PG_INDEX_TYPES,
+        };
+        let index_methods: &'static [&'static str] = match engine {
+            DbEngine::MySql => MYSQL_INDEX_METHODS,
+            DbEngine::Postgres => PG_INDEX_METHODS,
+        };
+
         let init_type_idx = existing
             .as_ref()
             .and_then(|idx| {
-                INDEX_TYPES
+                index_types
                     .iter()
                     .position(|t| t.eq_ignore_ascii_case(&idx.index_type))
             })
             .unwrap_or(0);
 
-        let type_model = gtk::StringList::new(INDEX_TYPES);
+        let type_model = gtk::StringList::new(index_types);
         let type_row = adw::ComboRow::builder()
             .title("Index Type")
             .model(&type_model)
@@ -2541,13 +2560,13 @@ impl StructureTab {
         let init_method_idx = existing
             .as_ref()
             .and_then(|idx| {
-                INDEX_METHODS
+                index_methods
                     .iter()
                     .position(|m| m.eq_ignore_ascii_case(&idx.method))
             })
             .unwrap_or(0);
 
-        let method_model = gtk::StringList::new(INDEX_METHODS);
+        let method_model = gtk::StringList::new(index_methods);
         let method_row = adw::ComboRow::builder()
             .title("Storage Method")
             .model(&method_model)
@@ -2564,7 +2583,7 @@ impl StructureTab {
                 .unwrap_or_default(),
         };
 
-        let init_type_str = INDEX_TYPES[init_type_idx];
+        let init_type_str = index_types[init_type_idx];
         let init_suggested_name =
             Self::suggest_index_name(&table, init_type_str, &init_selected_cols);
         let init_name = existing
@@ -2642,7 +2661,7 @@ impl StructureTab {
                 }
                 save_btn.set_sensitive(total_sel > 0);
 
-                let cur_type = INDEX_TYPES
+                let cur_type = index_types
                     .get(type_row.selected() as usize)
                     .copied()
                     .unwrap_or("INDEX");
@@ -2818,12 +2837,12 @@ impl StructureTab {
                 if cols.is_empty() {
                     return;
                 }
-                let index_type = INDEX_TYPES
+                let index_type = index_types
                     .get(type_row.selected() as usize)
                     .copied()
                     .unwrap_or("INDEX")
                     .to_string();
-                let method_sel = INDEX_METHODS
+                let method_sel = index_methods
                     .get(method_row.selected() as usize)
                     .copied()
                     .unwrap_or("Default");

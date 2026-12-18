@@ -77,7 +77,16 @@ impl SecretStore {
                                 true,
                             )
                             .await;
-                        r1.is_ok() && r2.is_ok()
+                        let ok = r1.is_ok() && r2.is_ok();
+                        if !ok && (r1.is_ok() || r2.is_ok()) {
+                            // Clean up partial keyring entry so fallback stays authoritative.
+                            let cleanup_attrs = HashMap::from([
+                                ("application", "dev.tsndr.dbased"),
+                                ("bookmark_id", bm_id.as_str()),
+                            ]);
+                            let _ = keyring.delete(&cleanup_attrs).await;
+                        }
+                        ok
                     }
                     Err(_) => false,
                 };

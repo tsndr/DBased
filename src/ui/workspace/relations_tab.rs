@@ -27,6 +27,8 @@ const RELATIONS_HEADERS: &[&str] = &[
     "Actions",
 ];
 
+type JumpToTableCallback = Rc<dyn Fn(&str, &str)>;
+
 #[derive(Clone)]
 pub struct RelationsTab {
     pub root: gtk::Box,
@@ -45,6 +47,7 @@ pub struct RelationsTab {
     header_cells: Rc<RefCell<Vec<(usize, gtk::Box)>>>,
     last_viewport_width: Rc<RefCell<i32>>,
     index_col_width: Rc<RefCell<i32>>,
+    on_jump_to_table: Rc<RefCell<Option<JumpToTableCallback>>>,
     cmd_tx: Sender<BackendCommand>,
 }
 
@@ -114,6 +117,7 @@ impl RelationsTab {
             header_cells: Rc::new(RefCell::new(Vec::new())),
             last_viewport_width: Rc::new(RefCell::new(0)),
             index_col_width: Rc::new(RefCell::new(DEFAULT_RELATIONS_INDEX_COL_WIDTH)),
+            on_jump_to_table: Rc::new(RefCell::new(None)),
             cmd_tx: cmd_tx.clone(),
         };
 
@@ -167,6 +171,13 @@ impl RelationsTab {
         tab
     }
 
+    pub fn set_on_jump_to_table<F>(&self, cb: F)
+    where
+        F: Fn(&str, &str) + 'static,
+    {
+        *self.on_jump_to_table.borrow_mut() = Some(Rc::new(cb));
+    }
+
     pub fn set_context(
         &self,
         database: &str,
@@ -174,6 +185,13 @@ impl RelationsTab {
         local_cols: Vec<String>,
         tables: Vec<String>,
     ) {
+        let table_changed = *self.current_db.borrow() != database
+            || *self.current_table.borrow() != table;
+        if table_changed {
+            self.col_widths.borrow_mut().clear();
+            self.scroll.hadjustment().set_value(0.0);
+            self.scroll.vadjustment().set_value(0.0);
+        }
         *self.current_db.borrow_mut() = database.to_string();
         *self.current_table.borrow_mut() = table.to_string();
         *self.local_columns.borrow_mut() = local_cols;
@@ -400,11 +418,44 @@ impl RelationsTab {
 
             let (l_cell, _) =
                 create_spreadsheet_label_cell(&fk.column_name, &[], Some(&fk.column_name));
-            let (rt_cell, _) = create_spreadsheet_label_cell(
-                &fk.referenced_table,
-                &["accent"],
-                Some(&fk.referenced_table),
-            );
+            let rt_cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            rt_cell.add_css_class("spreadsheet-cell");
+            rt_cell.set_halign(gtk::Align::Fill);
+            rt_cell.set_hexpand(true);
+            let rt_btn = gtk::Button::new();
+            rt_btn.add_css_class("flat");
+            rt_btn.add_css_class("cell-action-btn");
+            rt_btn.set_halign(gtk::Align::Start);
+            rt_btn.set_valign(gtk::Align::Center);
+            rt_btn.set_tooltip_text(Some(&format!("Jump to table '{}'", fk.referenced_table)));
+            let rt_lbl = gtk::Label::new(Some(&fk.referenced_table));
+            rt_lbl.add_css_class("monospace");
+            rt_lbl.add_css_class("accent");
+            rt_lbl.set_halign(gtk::Align::Start);
+            rt_lbl.set_xalign(0.0);
+            rt_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            rt_lbl.set_max_width_chars(1);
+            rt_btn.set_child(Some(&rt_lbl));
+            {
+                let cmd_tx = self.cmd_tx.clone();
+                let on_jump = self.on_jump_to_table.clone();
+                let db = self.current_db.borrow().clone();
+                let target_table = fk.referenced_table.clone();
+                rt_btn.connect_clicked(move |_| {
+                    if !db.is_empty() && !target_table.is_empty() {
+                        if let Some(cb) = on_jump.borrow().as_ref() {
+                            cb(&db, &target_table);
+                        } else {
+                            let _ = cmd_tx.send_blocking(BackendCommand::SelectTable {
+                                database: db.clone(),
+                                table: target_table.clone(),
+                                content_query: crate::db::models::ContentQuery::default(),
+                            });
+                        }
+                    }
+                });
+            }
+            rt_cell.append(&rt_btn);
             let (rc_cell, _) = create_spreadsheet_label_cell(
                 &fk.referenced_column,
                 &[],

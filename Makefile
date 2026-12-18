@@ -1,6 +1,7 @@
 APP_NAME     := dbased
 APP_ID       := dev.tsndr.dbased
 CARGO        ?= cargo
+BIN_PATH     ?= $(if $(wildcard target/release/$(APP_NAME)),target/release/$(APP_NAME),$(APP_NAME))
 
 PREFIX       ?= /usr/local
 LOCAL_PREFIX ?= $(HOME)/.local
@@ -18,7 +19,7 @@ build:
 	$(CARGO) build --release --locked
 
 install-files:
-	install -Dm755 target/release/$(APP_NAME) "$(DESTDIR)$(BINDIR)/$(APP_NAME)"
+	install -Dm755 "$(BIN_PATH)" "$(DESTDIR)$(BINDIR)/$(APP_NAME)"
 	install -Dm644 data/$(APP_ID).desktop "$(DESTDIR)$(APPDIR)/$(APP_ID).desktop"
 	install -Dm644 data/$(APP_ID).svg "$(DESTDIR)$(ICONDIR)/$(APP_ID).svg"
 	install -Dm644 data/$(APP_ID).metainfo.xml "$(DESTDIR)$(METAINFODIR)/$(APP_ID).metainfo.xml"

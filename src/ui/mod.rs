@@ -12,28 +12,41 @@ pub(crate) mod test_util {
 
     type GtkJob = Box<dyn FnOnce() + Send + 'static>;
 
-    static GTK_TEST_THREAD: OnceLock<mpsc::Sender<GtkJob>> = OnceLock::new();
+    static GTK_TEST_THREAD: OnceLock<Result<mpsc::Sender<GtkJob>, String>> = OnceLock::new();
 
     pub(crate) fn run_gtk_test<F, R>(f: F) -> R
     where
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        let tx = GTK_TEST_THREAD.get_or_init(|| {
-            let (job_tx, job_rx) = mpsc::channel::<GtkJob>();
-            std::thread::Builder::new()
-                .name("gtk-test-thread".to_string())
-                .spawn(move || {
-                    let _ = libadwaita::init();
-                    sourceview5::init();
-                    crate::app::load_css();
-                    while let Ok(job) = job_rx.recv() {
-                        job();
-                    }
-                })
-                .expect("spawn gtk-test-thread");
-            job_tx
-        });
+        let tx = GTK_TEST_THREAD
+            .get_or_init(|| {
+                let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
+                let (job_tx, job_rx) = mpsc::channel::<GtkJob>();
+                std::thread::Builder::new()
+                    .name("gtk-test-thread".to_string())
+                    .spawn(move || {
+                        if let Err(err) = libadwaita::init() {
+                            let _ = init_tx.send(Err(format!(
+                                "GTK/Libadwaita initialization failed ({err}). Run UI tests under an active display or xvfb-run."
+                            )));
+                            return;
+                        }
+                        sourceview5::init();
+                        crate::app::load_css();
+                        let _ = init_tx.send(Ok(()));
+                        while let Ok(job) = job_rx.recv() {
+                            job();
+                        }
+                    })
+                    .expect("spawn gtk-test-thread");
+                init_rx
+                    .recv()
+                    .unwrap_or_else(|e| Err(format!("gtk-test-thread init channel error: {e}")))
+                    .map(|()| job_tx)
+            })
+            .as_ref()
+            .unwrap_or_else(|msg| panic!("{msg}"));
 
         let (res_tx, res_rx) = mpsc::channel::<Result<R, Box<dyn Any + Send + 'static>>>();
         tx.send(Box::new(move || {

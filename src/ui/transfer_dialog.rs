@@ -261,18 +261,18 @@ impl TransferDialogController {
                     create_db_switch.set_active(db_count > 1);
                     *suppress_create_db_toggle.borrow_mut() = false;
                 }
-                if tbl_count > 0 {
-                    summary_label.set_label(&format!(
-                        "{} database(s), {} table(s) selected",
-                        db_count, tbl_count
-                    ));
-                    export_btn.set_sensitive(true);
-                } else if has_pending {
+                if has_pending {
                     summary_label.set_label(&format!(
                         "{} database(s) selected (loading tables...)",
                         db_count
                     ));
                     export_btn.set_sensitive(false);
+                } else if tbl_count > 0 {
+                    summary_label.set_label(&format!(
+                        "{} database(s), {} table(s) selected",
+                        db_count, tbl_count
+                    ));
+                    export_btn.set_sensitive(true);
                 } else {
                     summary_label.set_label("No tables selected");
                     export_btn.set_sensitive(false);
@@ -391,13 +391,17 @@ impl TransferDialogController {
             }
         };
 
-        // Register listener for async table loads while dialog is open
+        // Register listener for async table loads while dialog is open, and clear on any close path (X / Esc / Cancel / Export).
         {
             let populate_cb = populate_expander_tables.clone();
             *self.on_tables_loaded.borrow_mut() =
                 Some(Rc::new(move |db_name: &str, tables: &[TableInfo]| {
                     populate_cb(db_name, tables);
                 }));
+            let on_tables_loaded = self.on_tables_loaded.clone();
+            dialog.connect_closed(move |_| {
+                *on_tables_loaded.borrow_mut() = None;
+            });
         }
 
         let databases = self.databases.borrow().clone();
@@ -919,13 +923,17 @@ impl TransferDialogController {
             }
         };
 
-        // Listen for table list loads while Import dialog is open
+        // Listen for table list loads while Import dialog is open, and clear on any close path.
         {
             let refresh_cb = refresh_table_dropdown.clone();
             *self.on_tables_loaded.borrow_mut() =
                 Some(Rc::new(move |_db_name: &str, _tables: &[TableInfo]| {
                     refresh_cb(None);
                 }));
+            let on_tables_loaded = self.on_tables_loaded.clone();
+            dialog.connect_closed(move |_| {
+                *on_tables_loaded.borrow_mut() = None;
+            });
         }
 
         refresh_table_dropdown(None);

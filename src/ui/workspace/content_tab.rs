@@ -1,4 +1,5 @@
-use crate::db::driver::escape_sql_literal;
+use crate::config::bookmarks::DbEngine;
+use crate::db::driver::{escape_sql_literal_for_engine, quote_ident_for_engine};
 use crate::db::models::{
     BackendCommand, ColumnInfo, ContentQuery, DbValue, ForeignKeyInfo, PrimaryKeyValue, RowUpdate,
     SortDirection, TablePage,
@@ -99,9 +100,12 @@ pub struct ContentTab {
     search_entry: gtk::SearchEntry,
     status_label: gtk::Label,
     dirty_badge_btn: gtk::Button,
+    page_size_dd: gtk::DropDown,
     prev_page_btn: gtk::Button,
     next_page_btn: gtk::Button,
     info_banner: adw::Banner,
+    engine: Rc<RefCell<DbEngine>>,
+    commit_in_flight: Rc<RefCell<bool>>,
     current_page: Rc<RefCell<Option<TablePage>>>,
     relations: Rc<RefCell<Vec<ForeignKeyInfo>>>,
     query_state: Rc<RefCell<ContentQuery>>,
@@ -462,9 +466,12 @@ impl ContentTab {
             search_entry: search_entry.clone(),
             status_label,
             dirty_badge_btn: dirty_badge_btn.clone(),
+            page_size_dd: page_size_dd.clone(),
             prev_page_btn: prev_page_btn.clone(),
             next_page_btn: next_page_btn.clone(),
             info_banner,
+            engine: Rc::new(RefCell::new(DbEngine::Postgres)),
+            commit_in_flight: Rc::new(RefCell::new(false)),
             current_page: Rc::new(RefCell::new(None)),
             relations: Rc::new(RefCell::new(Vec::new())),
             query_state: Rc::new(RefCell::new(ContentQuery::default())),
@@ -795,6 +802,30 @@ impl ContentTab {
         tab
     }
 
+    pub fn set_engine(&self, engine: DbEngine) {
+        *self.engine.borrow_mut() = engine;
+    }
+
+    pub fn on_backend_error(&self) {
+        *self.nav_in_progress.borrow_mut() = false;
+        if *self.commit_in_flight.borrow() {
+            *self.commit_in_flight.borrow_mut() = false;
+            self.dirty_badge_btn.set_sensitive(true);
+            self.update_dirty_badge();
+        }
+    }
+
+    fn sync_page_size_dropdown(&self, limit: u32) {
+        let target_idx = match limit {
+            ..=100 => 0,
+            101..=500 => 1,
+            _ => 2,
+        };
+        if self.page_size_dd.selected() != target_idx {
+            self.page_size_dd.set_selected(target_idx);
+        }
+    }
+
     pub fn current_query(&self) -> ContentQuery {
         self.query_state.borrow().clone()
     }
@@ -830,7 +861,9 @@ impl ContentTab {
         self.update_nav_buttons();
 
         let search_text = query.search_text.clone();
+        let limit = query.limit;
         *self.query_state.borrow_mut() = query;
+        self.sync_page_size_dropdown(limit);
         self.search_entry.set_text(&search_text);
     }
 
@@ -840,6 +873,8 @@ impl ContentTab {
         self.nav_back_stack.borrow_mut().clear();
         self.nav_forward_stack.borrow_mut().clear();
         *self.nav_in_progress.borrow_mut() = false;
+        *self.commit_in_flight.borrow_mut() = false;
+        self.dirty_badge_btn.set_sensitive(true);
         *self.current_page.borrow_mut() = None;
         self.relations.borrow_mut().clear();
         self.dirty_cells.borrow_mut().clear();
@@ -848,7 +883,10 @@ impl ContentTab {
         self.header_cells.borrow_mut().clear();
         self.natural_col_widths.borrow_mut().clear();
         self.col_widths.borrow_mut().clear();
-        *self.query_state.borrow_mut() = ContentQuery::default();
+        let default_query = ContentQuery::default();
+        let default_limit = default_query.limit;
+        *self.query_state.borrow_mut() = default_query;
+        self.sync_page_size_dropdown(default_limit);
         self.search_entry.set_text("");
         self.info_banner.set_revealed(false);
         self.status_label.set_text("No table selected");
@@ -1264,11 +1302,42 @@ impl ContentTab {
             *self.nav_in_progress.borrow_mut() = true;
             self.update_nav_buttons();
         }
-        let escaped_val = escape_sql_literal(val);
-        let filter = format!("WHERE {} = {}", target_col, escaped_val);
+        let engine = *self.engine.borrow();
+        let filter = format_fk_jump_filter(engine, target_col, val);
         let limit = self.query_state.borrow().limit;
         let query = ContentQuery {
             search_text: filter,
+            sort_column: None,
+            sort_direction: SortDirection::Asc,
+            limit,
+            offset: 0,
+        };
+        let _ = self.cmd_tx.send_blocking(BackendCommand::SelectTable {
+            database: database.to_string(),
+            table: target_table.to_string(),
+            content_query: query,
+        });
+    }
+
+    pub fn jump_to_table(&self, database: &str, target_table: &str) {
+        if database.is_empty() || target_table.is_empty() {
+            return;
+        }
+        if let Some(curr_page) = self.current_page.borrow().clone() {
+            self.nav_back_stack.borrow_mut().push(NavigationEntry {
+                database: curr_page.database,
+                table: curr_page.table,
+                query: self.current_query(),
+            });
+            self.nav_forward_stack.borrow_mut().clear();
+            *self.nav_in_progress.borrow_mut() = true;
+            self.update_nav_buttons();
+        } else {
+            *self.nav_in_progress.borrow_mut() = true;
+        }
+        let limit = self.query_state.borrow().limit;
+        let query = ContentQuery {
+            search_text: String::new(),
             sort_column: None,
             sort_direction: SortDirection::Asc,
             limit,
@@ -1296,6 +1365,8 @@ impl ContentTab {
 
         self.close_long_text_panel();
         clear_spreadsheet_grid(&self.grid);
+        *self.commit_in_flight.borrow_mut() = false;
+        self.dirty_badge_btn.set_sensitive(true);
         self.dirty_cells.borrow_mut().clear();
         self.draft_rows.borrow_mut().clear();
         self.selected_rows.borrow_mut().clear();
@@ -2277,6 +2348,9 @@ impl ContentTab {
     }
 
     pub fn commit_pending_changes(&self) {
+        if *self.commit_in_flight.borrow() {
+            return;
+        }
         let page_opt = self.current_page.borrow().clone();
         let Some(page) = page_opt else {
             return;
@@ -2289,6 +2363,13 @@ impl ContentTab {
         }
 
         let (updates, inserts) = build_pending_content_changes(&page, &dirty, &drafts);
+        if updates.is_empty() && inserts.is_empty() {
+            return;
+        }
+
+        *self.commit_in_flight.borrow_mut() = true;
+        self.dirty_badge_btn.set_sensitive(false);
+        self.dirty_badge_btn.set_label("Committing...");
 
         let query_for_refresh = self.query_state.borrow().clone();
         let _ = self
@@ -2455,17 +2536,66 @@ pub fn build_enum_dropdown_options(
     (options, selected_idx)
 }
 
+pub fn format_fk_jump_filter(engine: DbEngine, target_col: &str, val: &DbValue) -> String {
+    let quoted_col = quote_ident_for_engine(engine, target_col);
+    let escaped_val = escape_sql_literal_for_engine(engine, val);
+    format!("WHERE {} = {}", quoted_col, escaped_val)
+}
+
+fn is_sql_default_expression(def: &str) -> bool {
+    let trimmed = def.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("nextval(")
+        || lower.contains("::regclass")
+        || lower.starts_with("current_timestamp")
+        || lower.starts_with("current_date")
+        || lower.starts_with("current_time")
+        || lower.starts_with("localtime")
+        || lower.starts_with("localtimestamp")
+        || lower.starts_with("current_user")
+        || lower == "now()"
+        || lower == "uuid()"
+        || lower == "gen_random_uuid()"
+        || (lower.ends_with("()") && !trimmed.starts_with('\''))
+}
+
+fn clean_default_literal_for_draft(def: &str, is_enum: bool) -> Option<String> {
+    let trimmed = def.trim();
+    if trimmed.is_empty() || is_sql_default_expression(trimmed) {
+        return None;
+    }
+    if is_enum {
+        return Some(crate::db::models::strip_pg_enum_default_cast(trimmed));
+    }
+    // Strip PostgreSQL literal casts like `'EUR'::bpchar` or `'{}'::jsonb`
+    if let Some((before_cast, _)) = trimmed.split_once("::") {
+        let base = before_cast.trim();
+        if base.len() >= 2 && base.starts_with('\'') && base.ends_with('\'') {
+            return Some(base[1..base.len() - 1].replace("''", "'"));
+        }
+        if is_sql_default_expression(base) {
+            return None;
+        }
+        return Some(base.to_string());
+    }
+    Some(trimmed.to_string())
+}
+
+fn is_auto_generated_column(col: &ColumnInfo) -> bool {
+    let extra_lower = col.extra.to_ascii_lowercase();
+    extra_lower.contains("auto_increment")
+        || extra_lower.contains("identity")
+        || extra_lower.contains("generated")
+}
+
 pub fn initial_draft_value_for_column(col: &ColumnInfo) -> DbValue {
+    let is_enum = col.enum_values().is_some();
     if let Some(def) = &col.default_value {
-        let cleaned_def = if col.enum_values().is_some() {
-            def.split("::")
-                .next()
-                .unwrap_or(def)
-                .trim()
-                .trim_matches('\'')
-                .to_string()
-        } else {
-            def.clone()
+        let Some(cleaned_def) = clean_default_literal_for_draft(def, is_enum) else {
+            return DbValue::Null;
         };
         if col.is_nullable && cleaned_def.eq_ignore_ascii_case("NULL") {
             DbValue::Null
@@ -2518,8 +2648,16 @@ pub fn build_pending_content_changes(
         let mut row_vals = Vec::new();
         for col in &page.columns {
             if let Some(v) = draft_map.get(&col.name) {
-                // Omit auto-increment NULL primary keys so the DB generates them
-                if col.is_primary_key && v.is_null() {
+                // Omit auto-increment / identity / SQL-default-expression columns left NULL so the DB generates them.
+                let has_sql_expr_default = col
+                    .default_value
+                    .as_deref()
+                    .is_some_and(is_sql_default_expression);
+                if v.is_null()
+                    && (col.is_primary_key
+                        || is_auto_generated_column(col)
+                        || has_sql_expr_default)
+                {
                     continue;
                 }
                 row_vals.push((col.name.clone(), v.clone()));
@@ -2747,6 +2885,84 @@ mod tests {
         assert_eq!(
             initial_draft_value_for_column(&pg_enum_with_default),
             DbValue::Text("member".to_string())
+        );
+    }
+
+    #[test]
+    fn test_draft_sql_default_expressions_and_fk_jump_escaping() {
+        let pg_serial_pk = ColumnInfo {
+            ordinal: 1,
+            name: "id".to_string(),
+            data_type: "integer".to_string(),
+            is_nullable: false,
+            is_primary_key: true,
+            default_value: Some("nextval('orders_id_seq'::regclass)".to_string()),
+            extra: String::new(),
+        };
+        assert_eq!(initial_draft_value_for_column(&pg_serial_pk), DbValue::Null);
+
+        let pg_now_col = ColumnInfo {
+            ordinal: 2,
+            name: "created_at".to_string(),
+            data_type: "timestamp with time zone".to_string(),
+            is_nullable: false,
+            is_primary_key: false,
+            default_value: Some("now()".to_string()),
+            extra: String::new(),
+        };
+        assert_eq!(initial_draft_value_for_column(&pg_now_col), DbValue::Null);
+
+        let pg_cast_literal = ColumnInfo {
+            ordinal: 3,
+            name: "currency".to_string(),
+            data_type: "character(3)".to_string(),
+            is_nullable: false,
+            is_primary_key: false,
+            default_value: Some("'EUR'::bpchar".to_string()),
+            extra: String::new(),
+        };
+        assert_eq!(
+            initial_draft_value_for_column(&pg_cast_literal),
+            DbValue::Text("EUR".to_string())
+        );
+
+        let page = TablePage {
+            database: "shop".to_string(),
+            table: "orders".to_string(),
+            columns: vec![pg_serial_pk, pg_now_col, pg_cast_literal],
+            rows: vec![],
+            total_rows: 0,
+            page_limit: 100,
+            page_offset: 0,
+        };
+        let mut draft = HashMap::new();
+        draft.insert("id".to_string(), DbValue::Null);
+        draft.insert("created_at".to_string(), DbValue::Null);
+        draft.insert("currency".to_string(), DbValue::Text("EUR".to_string()));
+        let (_, inserts) = build_pending_content_changes(&page, &HashMap::new(), &[draft]);
+        assert_eq!(
+            inserts,
+            vec![vec![(
+                "currency".to_string(),
+                DbValue::Text("EUR".to_string())
+            )]]
+        );
+
+        assert_eq!(
+            format_fk_jump_filter(
+                DbEngine::Postgres,
+                "userId",
+                &DbValue::Text("a\\b'c".to_string())
+            ),
+            "WHERE \"userId\" = 'a\\b''c'"
+        );
+        assert_eq!(
+            format_fk_jump_filter(
+                DbEngine::MySql,
+                "user_id",
+                &DbValue::Text("a\\b'c".to_string())
+            ),
+            "WHERE `user_id` = 'a\\\\b''c'"
         );
     }
 

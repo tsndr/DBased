@@ -173,7 +173,7 @@ impl SshTunnel {
             ..Default::default()
         });
 
-        let ssh_addr = format!("{}:{}", ssh.host.trim(), ssh.port);
+        let ssh_addr = format_host_port(&ssh.host, ssh.port);
         let handler = SshClientHandler::new(ssh_addr.clone());
         let verification_error = Arc::clone(&handler.verification_error);
         let mut session: Handle<SshClientHandler> = match tokio::time::timeout(
@@ -334,6 +334,15 @@ impl Drop for SshTunnel {
     }
 }
 
+fn format_host_port(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    if trimmed.contains(':') && !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
+        format!("[{}]:{}", trimmed, port)
+    } else {
+        format!("{}:{}", trimmed, port)
+    }
+}
+
 fn expand_tilde(path: &str) -> PathBuf {
     let trimmed = path.trim();
     if trimmed == "~" {
@@ -470,6 +479,15 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_format_host_port_ipv4_and_ipv6() {
+        assert_eq!(format_host_port("bastion.example.com", 22), "bastion.example.com:22");
+        assert_eq!(format_host_port(" 127.0.0.1 ", 2222), "127.0.0.1:2222");
+        assert_eq!(format_host_port("::1", 22), "[::1]:22");
+        assert_eq!(format_host_port("[::1]", 2222), "[::1]:2222");
+        assert_eq!(format_host_port("2001:db8::1", 22), "[2001:db8::1]:22");
     }
 }
 

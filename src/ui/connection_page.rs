@@ -23,7 +23,18 @@ impl ConnectionPage {
     where
         F: Fn(&str) + Clone + 'static,
     {
-        let store = Rc::new(BookmarkStore::new());
+        Self::new_with_store(BookmarkStore::new(), cmd_tx, on_toast)
+    }
+
+    pub(crate) fn new_with_store<F>(
+        store: BookmarkStore,
+        cmd_tx: Sender<BackendCommand>,
+        on_toast: F,
+    ) -> Self
+    where
+        F: Fn(&str) + Clone + 'static,
+    {
+        let store = Rc::new(store);
         let bookmarks: Rc<RefCell<Vec<ConnectionBookmark>>> =
             Rc::new(RefCell::new(store.load_all().unwrap_or_default()));
         let current_id: Rc<RefCell<String>> =
@@ -214,6 +225,7 @@ impl ConnectionPage {
         actions_box.set_margin_bottom(12);
 
         let status_spinner = gtk::Spinner::new();
+        status_spinner.set_visible(false);
         let status_label = gtk::Label::new(None);
         status_label.add_css_class("dim-label");
         status_label.set_hexpand(true);
@@ -468,8 +480,7 @@ impl ConnectionPage {
             let populate_form = populate_form.clone();
             move |bm: ConnectionBookmark| {
                 populate_form(&bm);
-                status_spinner.start();
-                status_label.set_text("Connecting...");
+                set_spinner_busy(&status_spinner, &status_label, true, "Connecting...");
                 let cmd_tx = cmd_tx.clone();
                 gtk::glib::spawn_future_local(async move {
                     let secrets = SecretStore::load_secrets(&bm.id).await;
@@ -599,8 +610,16 @@ impl ConnectionPage {
                                 bookmark_list.select_row(Some(&row));
                             }
                         }
+                        let on_toast_secret = on_toast.clone();
                         gtk::glib::spawn_future_local(async move {
-                            let _ = SecretStore::save_secrets(&bm_id, &db_pass, &ssh_sec).await;
+                            if let Err(err) =
+                                SecretStore::save_secrets(&bm_id, &db_pass, &ssh_sec).await
+                            {
+                                on_toast_secret(&format!(
+                                    "Bookmark saved, but failed to store credentials: {}",
+                                    err
+                                ));
+                            }
                         });
                         on_toast(&format!("Saved bookmark '{}'", profile.bookmark.name));
                     }
@@ -645,8 +664,7 @@ impl ConnectionPage {
             let status_label = status_label.clone();
             test_btn.connect_clicked(move |_| {
                 let profile = read_profile();
-                status_spinner.start();
-                status_label.set_text("Testing connection...");
+                set_spinner_busy(&status_spinner, &status_label, true, "Testing connection...");
                 let _ = cmd_tx.send_blocking(BackendCommand::TestConnection(profile));
             });
         }
@@ -659,34 +677,48 @@ impl ConnectionPage {
             let status_label = status_label.clone();
             quick_connect_btn.connect_clicked(move |_| {
                 let profile = read_profile();
-                status_spinner.start();
-                status_label.set_text("Connecting...");
+                set_spinner_busy(&status_spinner, &status_label, true, "Connecting...");
                 let _ = cmd_tx.send_blocking(BackendCommand::Connect(profile));
             });
         }
 
-        // Quick Connect via URL popover button
+        // Quick Connect via URL popover button (also triggered on Enter)
         {
-            let cmd_tx = cmd_tx.clone();
-            let url_entry = url_entry.clone();
-            let url_popover = url_popover.clone();
-            let status_spinner = status_spinner.clone();
-            let status_label = status_label.clone();
-            let on_toast = on_toast.clone();
-            url_go_btn.connect_clicked(move |_| {
-                let raw = url_entry.text();
-                match ConnectionProfile::from_url(&raw) {
-                    Ok(profile) => {
-                        url_popover.popdown();
-                        status_spinner.start();
-                        status_label.set_text("Connecting via URL...");
-                        let _ = cmd_tx.send_blocking(BackendCommand::Connect(profile));
+            let submit_url = {
+                let cmd_tx = cmd_tx.clone();
+                let url_entry = url_entry.clone();
+                let url_popover = url_popover.clone();
+                let status_spinner = status_spinner.clone();
+                let status_label = status_label.clone();
+                let on_toast = on_toast.clone();
+                Rc::new(move || {
+                    let raw = url_entry.text();
+                    match ConnectionProfile::from_url(&raw) {
+                        Ok(profile) => {
+                            url_entry.set_text("");
+                            url_popover.popdown();
+                            set_spinner_busy(
+                                &status_spinner,
+                                &status_label,
+                                true,
+                                "Connecting via URL...",
+                            );
+                            let _ = cmd_tx.send_blocking(BackendCommand::Connect(profile));
+                        }
+                        Err(e) => {
+                            on_toast(&format!("{:#}", e));
+                        }
                     }
-                    Err(e) => {
-                        on_toast(&format!("{:#}", e));
-                    }
-                }
-            });
+                })
+            };
+            {
+                let submit_url = submit_url.clone();
+                url_go_btn.connect_clicked(move |_| submit_url());
+            }
+            {
+                let submit_url = submit_url.clone();
+                url_entry.connect_activate(move |_| submit_url());
+            }
         }
 
         Self {
@@ -697,13 +729,24 @@ impl ConnectionPage {
     }
 
     pub fn set_busy(&self, busy: bool, message: &str) {
-        if busy {
-            self.status_spinner.start();
-        } else {
-            self.status_spinner.stop();
-        }
-        self.status_label.set_text(message);
+        set_spinner_busy(&self.status_spinner, &self.status_label, busy, message);
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_spinner_visible(&self) -> bool {
+        self.status_spinner.is_visible()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_spinner_spinning(&self) -> bool {
+        self.status_spinner.is_spinning()
+    }
+}
+
+fn set_spinner_busy(spinner: &gtk::Spinner, label: &gtk::Label, busy: bool, message: &str) {
+    spinner.set_spinning(busy);
+    spinner.set_visible(busy);
+    label.set_text(message);
 }
 
 fn ssh_expander_expand(expander: &adw::ExpanderRow, expand: bool) {

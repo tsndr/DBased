@@ -1,7 +1,7 @@
 use crate::config::bookmarks::DbEngine;
 use crate::db::driver::{
     DatabaseDriver, escape_sql_literal, escape_sql_literal_for_engine, is_row_returning_query,
-    quote_pg_ident, truncate_sql_preview,
+    pg_dollar_quote_tag, quote_pg_ident, truncate_sql_preview, validate_fk_action,
 };
 use crate::db::models::*;
 use anyhow::{Context, Result, anyhow};
@@ -98,9 +98,42 @@ impl PostgresDriver {
             let new_pool =
                 Self::create_pool(&self.host, self.port, &self.username, &self.password, target)
                     .await?;
-            *write_guard = (target.to_string(), new_pool);
+            let (_, old_pool) =
+                std::mem::replace(&mut *write_guard, (target.to_string(), new_pool));
+            old_pool.close().await;
         }
         Ok(write_guard.1.clone())
+    }
+
+    fn execute_tx_statements(
+        pool: PgPool,
+        stmts: Vec<String>,
+        err_context: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<u64>> + Send>> {
+        Box::pin(async move {
+            let mut tx = pool
+                .begin()
+                .await
+                .with_context(|| format!("Failed to start transaction ({})", err_context))?;
+            let mut affected = 0u64;
+            for stmt in &stmts {
+                let trimmed = stmt.trim();
+                if trimmed.is_empty()
+                    || trimmed.eq_ignore_ascii_case("BEGIN")
+                    || trimmed.eq_ignore_ascii_case("COMMIT")
+                {
+                    continue;
+                }
+                let res = sqlx::Executor::execute(&mut *tx, sqlx::raw_sql(trimmed))
+                    .await
+                    .with_context(|| err_context.clone())?;
+                affected += res.rows_affected();
+            }
+            tx.commit()
+                .await
+                .with_context(|| format!("Failed to commit transaction ({})", err_context))?;
+            Ok(affected)
+        })
     }
 
     fn qualified_table(table: &str) -> String {
@@ -575,7 +608,9 @@ impl PostgresDriver {
         Ok(format!("DELETE FROM {} WHERE {}", fq_table, where_part))
     }
 
-    fn format_add_relation_stmt(table: &str, fk: &NewForeignKey) -> String {
+    fn format_add_relation_stmt(table: &str, fk: &NewForeignKey) -> Result<String> {
+        let on_delete = validate_fk_action(&fk.on_delete)?;
+        let on_update = validate_fk_action(&fk.on_update)?;
         let fq_table = Self::qualified_table(table);
         let fq_ref_table = Self::qualified_table(&fk.referenced_table);
         let constraint_clause = if fk.constraint_name.trim().is_empty() {
@@ -583,16 +618,16 @@ impl PostgresDriver {
         } else {
             format!("CONSTRAINT {} ", quote_pg_ident(fk.constraint_name.trim()))
         };
-        format!(
+        Ok(format!(
             "ALTER TABLE {} ADD {}FOREIGN KEY ({}) REFERENCES {} ({}) ON DELETE {} ON UPDATE {}",
             fq_table,
             constraint_clause,
             quote_pg_ident(&fk.column_name),
             fq_ref_table,
             quote_pg_ident(&fk.referenced_column),
-            fk.on_delete,
-            fk.on_update
-        )
+            on_delete,
+            on_update
+        ))
     }
 
     fn format_drop_relation_stmt(table: &str, constraint_name: &str) -> String {
@@ -689,7 +724,7 @@ impl PostgresDriver {
 
         let affected_cols = &new_cols[start_idx..];
         let relations = self.get_relations(db_name, table).await?;
-        let existing_indexes = self.get_table_indexes(db_name, table).await.unwrap_or_default();
+        let existing_indexes = self.get_table_indexes(db_name, table).await?;
         let pool = self.pool_for_db(db_name).await?;
 
         // Check if any affected column is a primary key; if so, find the PK constraint name
@@ -722,12 +757,9 @@ impl PostgresDriver {
         if stmts.is_empty() {
             return Ok(());
         }
-        let batch_sql = stmts.join(";\n");
 
-        sqlx::raw_sql(&batch_sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to reorder columns in '{}'", table))?;
+        let ctx = format!("Failed to reorder columns in '{}'", table);
+        Self::execute_tx_statements(pool, stmts, ctx).await?;
 
         Ok(())
     }
@@ -1149,10 +1181,12 @@ impl PostgresDriver {
                 };
                 if let Some(vals_sql) = format_sql_value_list(vals) {
                     let quoted_type = quote_pg_ident(&type_name);
-                    pre_create_statements.push(format!(
-                        "DO $$ BEGIN\n    CREATE TYPE {} AS ENUM ({});\nEXCEPTION\n    WHEN duplicate_object THEN NULL;\nEND $$;",
+                    let body = format!(
+                        "BEGIN\n    CREATE TYPE {} AS ENUM ({});\nEXCEPTION\n    WHEN duplicate_object THEN NULL;\nEND",
                         quoted_type, vals_sql
-                    ));
+                    );
+                    let tag = pg_dollar_quote_tag(&body);
+                    pre_create_statements.push(format!("DO {} {} {};", tag, body, tag));
                 }
                 quote_pg_ident(&type_name)
             } else {
@@ -1354,7 +1388,9 @@ impl DatabaseDriver for PostgresDriver {
                     .fetch_all(&fallback_pool.1)
                     .await
                     .context("Failed to list PostgreSQL databases")?;
-                *self.active_pool.write().await = fallback_pool;
+                let (_, old_pool) =
+                    std::mem::replace(&mut *self.active_pool.write().await, fallback_pool);
+                old_pool.close().await;
                 rows
             }
         };
@@ -1532,16 +1568,15 @@ impl DatabaseDriver for PostgresDriver {
             }
         };
 
-        let exec_sql = if sql.contains(";\n") {
-            format!("BEGIN;\n{};\nCOMMIT;", sql)
+        if sql.contains(";\n") {
+            let ctx = format!("Failed to execute: {}", sql);
+            Self::execute_tx_statements(pool, vec![sql], ctx).await?;
         } else {
-            sql.clone()
-        };
-
-        sqlx::raw_sql(&exec_sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to execute: {}", sql))?;
+            sqlx::raw_sql(&sql)
+                .execute(&pool)
+                .await
+                .with_context(|| format!("Failed to execute: {}", sql))?;
+        }
         Ok(())
     }
 
@@ -1619,8 +1654,14 @@ impl DatabaseDriver for PostgresDriver {
 
     async fn alter_index(&self, db_name: &str, table: &str, op: IndexAlterOp) -> Result<()> {
         let pool = self.pool_for_db(db_name).await?;
-        let sql = match op {
-            IndexAlterOp::Add(spec) => Self::format_create_index_stmt(table, &spec)?,
+        match op {
+            IndexAlterOp::Add(spec) => {
+                let sql = Self::format_create_index_stmt(table, &spec)?;
+                sqlx::raw_sql(&sql)
+                    .execute(&pool)
+                    .await
+                    .with_context(|| format!("Failed to execute: {}", sql))?;
+            }
             IndexAlterOp::Modify {
                 old_name,
                 old_is_primary,
@@ -1630,18 +1671,20 @@ impl DatabaseDriver for PostgresDriver {
                     .resolve_drop_index_stmt(&pool, table, &old_name, old_is_primary)
                     .await?;
                 let create_stmt = Self::format_create_index_stmt(table, &spec)?;
-                format!("BEGIN;\n{};\n{};\nCOMMIT", drop_stmt, create_stmt)
+                let stmts = vec![drop_stmt, create_stmt];
+                let ctx = format!("Failed to modify index on '{}'", table);
+                Self::execute_tx_statements(pool, stmts, ctx).await?;
             }
             IndexAlterOp::Drop { name, is_primary } => {
-                self.resolve_drop_index_stmt(&pool, table, &name, is_primary)
-                    .await?
+                let sql = self
+                    .resolve_drop_index_stmt(&pool, table, &name, is_primary)
+                    .await?;
+                sqlx::raw_sql(&sql)
+                    .execute(&pool)
+                    .await
+                    .with_context(|| format!("Failed to execute: {}", sql))?;
             }
-        };
-
-        sqlx::raw_sql(&sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to execute: {}", sql))?;
+        }
         Ok(())
     }
 
@@ -1717,26 +1760,19 @@ impl DatabaseDriver for PostgresDriver {
         if updates.is_empty() {
             return Ok(0);
         }
-        let mut stmts = Vec::with_capacity(updates.len() + 2);
-        stmts.push("BEGIN".to_string());
+        let mut stmts = Vec::with_capacity(updates.len());
         for upd in updates {
             if let Some(sql) = Self::format_update_row_stmt(table, upd)? {
                 stmts.push(sql);
             }
         }
-        if stmts.len() == 1 {
+        if stmts.is_empty() {
             return Ok(0);
         }
-        stmts.push("COMMIT".to_string());
-        let batch_sql = stmts.join(";\n");
 
         let pool = self.pool_for_db(db_name).await?;
-        let res = sqlx::raw_sql(&batch_sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to update row(s) in {}", table))?;
-
-        Ok(res.rows_affected())
+        let ctx = format!("Failed to update row(s) in {}", table);
+        Self::execute_tx_statements(pool, stmts, ctx).await
     }
 
     async fn insert_row(
@@ -1763,21 +1799,14 @@ impl DatabaseDriver for PostgresDriver {
         if pks.is_empty() {
             return Ok(0);
         }
-        let mut stmts = Vec::with_capacity(pks.len() + 2);
-        stmts.push("BEGIN".to_string());
+        let mut stmts = Vec::with_capacity(pks.len());
         for pk in pks {
             stmts.push(Self::format_delete_row_stmt(table, pk)?);
         }
-        stmts.push("COMMIT".to_string());
-        let batch_sql = stmts.join(";\n");
 
         let pool = self.pool_for_db(db_name).await?;
-        let res = sqlx::raw_sql(&batch_sql)
-            .execute(&pool)
-            .await
-            .with_context(|| format!("Failed to delete row(s) from {}", table))?;
-
-        Ok(res.rows_affected())
+        let ctx = format!("Failed to delete row(s) from {}", table);
+        Self::execute_tx_statements(pool, stmts, ctx).await
     }
 
     async fn get_relations(&self, db_name: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
@@ -1785,26 +1814,37 @@ impl DatabaseDriver for PostgresDriver {
         let escaped_table = escape_sql_literal(&DbValue::Text(table.to_string()));
         let sql = format!(
             "SELECT \
-                tc.constraint_name, \
-                kcu.column_name, \
-                ccu.table_name AS referenced_table_name, \
-                ccu.column_name AS referenced_column_name, \
-                rc.update_rule, \
-                rc.delete_rule \
-             FROM information_schema.table_constraints AS tc \
-             JOIN information_schema.key_column_usage AS kcu \
-               ON tc.constraint_name = kcu.constraint_name \
-              AND tc.table_schema = kcu.table_schema \
-             JOIN information_schema.constraint_column_usage AS ccu \
-               ON ccu.constraint_name = tc.constraint_name \
-              AND ccu.table_schema = tc.table_schema \
-             JOIN information_schema.referential_constraints AS rc \
-               ON rc.constraint_name = tc.constraint_name \
-              AND rc.constraint_schema = tc.table_schema \
-             WHERE tc.constraint_type = 'FOREIGN KEY' \
-               AND tc.table_schema = 'public' \
-               AND tc.table_name = {} \
-             ORDER BY tc.constraint_name, kcu.ordinal_position",
+                c.conname AS constraint_name, \
+                a_src.attname AS column_name, \
+                t_ref.relname AS referenced_table_name, \
+                a_ref.attname AS referenced_column_name, \
+                CASE c.confupdtype \
+                    WHEN 'a' THEN 'NO ACTION' \
+                    WHEN 'r' THEN 'RESTRICT' \
+                    WHEN 'c' THEN 'CASCADE' \
+                    WHEN 'n' THEN 'SET NULL' \
+                    WHEN 'd' THEN 'SET DEFAULT' \
+                    ELSE 'NO ACTION' \
+                END AS update_rule, \
+                CASE c.confdeltype \
+                    WHEN 'a' THEN 'NO ACTION' \
+                    WHEN 'r' THEN 'RESTRICT' \
+                    WHEN 'c' THEN 'CASCADE' \
+                    WHEN 'n' THEN 'SET NULL' \
+                    WHEN 'd' THEN 'SET DEFAULT' \
+                    ELSE 'NO ACTION' \
+                END AS delete_rule \
+             FROM pg_constraint c \
+             JOIN pg_class t_src ON t_src.oid = c.conrelid \
+             JOIN pg_namespace n_src ON n_src.oid = t_src.relnamespace \
+             JOIN pg_class t_ref ON t_ref.oid = c.confrelid \
+             CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS cols(src_attnum, ref_attnum, ord) \
+             JOIN pg_attribute a_src ON a_src.attrelid = c.conrelid AND a_src.attnum = cols.src_attnum \
+             JOIN pg_attribute a_ref ON a_ref.attrelid = c.confrelid AND a_ref.attnum = cols.ref_attnum \
+             WHERE c.contype = 'f' \
+               AND n_src.nspname = 'public' \
+               AND t_src.relname = {} \
+             ORDER BY c.conname, cols.ord",
             escaped_table
         );
 
@@ -1829,7 +1869,7 @@ impl DatabaseDriver for PostgresDriver {
 
     async fn add_relation(&self, db_name: &str, table: &str, fk: &NewForeignKey) -> Result<()> {
         let pool = self.pool_for_db(db_name).await?;
-        let sql = Self::format_add_relation_stmt(table, fk);
+        let sql = Self::format_add_relation_stmt(table, fk)?;
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
@@ -1964,7 +2004,7 @@ impl DatabaseDriver for PostgresDriver {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .with_context(|| format!("Failed to create role: {}", sql))?;
+            .with_context(|| format!("Failed to create role '{}'", spec.username.trim()))?;
         Ok(())
     }
 
@@ -1975,7 +2015,7 @@ impl DatabaseDriver for PostgresDriver {
             sqlx::raw_sql(&sql)
                 .execute(&pool)
                 .await
-                .with_context(|| format!("Failed to update role: {}", sql))?;
+                .with_context(|| format!("Failed to update role '{}'", spec.new_username.trim()))?;
         }
         Ok(())
     }
@@ -2151,10 +2191,17 @@ impl DatabaseDriver for PostgresDriver {
                 .await
                 .with_context(|| format!("Failed to execute: {}", sql))?;
         }
-        if let Ok(target_pool) = self.pool_for_db(database).await {
-            for sql in schema_stmts {
-                let _ = sqlx::raw_sql(&sql).execute(&target_pool).await;
-            }
+        let target_pool = self.pool_for_db(database).await.with_context(|| {
+            format!(
+                "Revoked database-level privileges, but failed to connect to '{}' to revoke schema/table privileges",
+                database
+            )
+        })?;
+        for sql in schema_stmts {
+            sqlx::raw_sql(&sql)
+                .execute(&target_pool)
+                .await
+                .with_context(|| format!("Failed to execute on '{}': {}", database, sql))?;
         }
         Ok(())
     }
@@ -2894,7 +2941,7 @@ mod tests {
             on_update: "RESTRICT".to_string(),
         };
         assert_eq!(
-            PostgresDriver::format_add_relation_stmt("orders", &named_fk),
+            PostgresDriver::format_add_relation_stmt("orders", &named_fk).unwrap(),
             "ALTER TABLE \"public\".\"orders\" ADD CONSTRAINT \"fk_orders_user\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\" (\"id\") ON DELETE CASCADE ON UPDATE RESTRICT"
         );
         assert_eq!(
@@ -2973,6 +3020,33 @@ mod tests {
             count_sql3,
             "SELECT COUNT(*) FROM \"public\".\"users\" WHERE (\"id\"::text ILIKE '%C:\\\\dir\\_100\\%\\\\%' OR \"email\"::text ILIKE '%C:\\\\dir\\_100\\%\\\\%')"
         );
+    }
+
+    #[test]
+    fn test_pg_fk_action_validation_and_dollar_quoted_enum_ddl() {
+        let bad_fk = NewForeignKey {
+            constraint_name: "fk_bad".to_string(),
+            column_name: "user_id".to_string(),
+            referenced_table: "users".to_string(),
+            referenced_column: "id".to_string(),
+            on_delete: "RESTRICT".to_string(),
+            on_update: "CASCADE; DROP TABLE users".to_string(),
+        };
+        assert!(PostgresDriver::format_add_relation_stmt("orders", &bad_fk).is_err());
+
+        let cols = vec![ColumnInfo {
+            ordinal: 1,
+            name: "tier".to_string(),
+            data_type: "tier_type".to_string(),
+            is_nullable: false,
+            is_primary_key: false,
+            default_value: None,
+            extra: "ENUM('free', 'pro$$')".to_string(),
+        }];
+        let ddl = PostgresDriver::build_table_ddl_parts("plans", &cols, &[], &[], false);
+        assert_eq!(ddl.pre_create_statements.len(), 1);
+        assert!(ddl.pre_create_statements[0].starts_with("DO $dbased_0$ "));
+        assert!(ddl.pre_create_statements[0].ends_with(" $dbased_0$;"));
     }
 }
 

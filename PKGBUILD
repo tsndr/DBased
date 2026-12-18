@@ -1,18 +1,20 @@
-# Maintainer: toby <https://git.tsndr.io/tsndr/dbased>
+# Maintainer: toby <https://github.com/tsndr/dbased>
 pkgname=dbased
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="Clean Libadwaita GUI Database Client for MySQL and PostgreSQL"
 arch=('x86_64' 'aarch64')
-url="https://git.tsndr.io/tsndr/dbased"
+url="https://github.com/tsndr/dbased"
 license=('MIT')
 depends=(
     'gcc-libs'
+    'glib2'
     'glibc'
     'gtk4'
     'gtksourceview5'
     'hicolor-icon-theme'
     'libadwaita'
+    'pango'
 )
 makedepends=('cargo')
 options=('!lto' '!debug')
@@ -40,4 +42,5 @@ build() {
 package() {
     cd "$startdir"
     make PREFIX=/usr DESTDIR="$pkgdir" install-files
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

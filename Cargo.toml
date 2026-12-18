@@ -33,7 +33,7 @@ url = "2"
 [package.metadata.deb]
 maintainer = "toby <https://github.com/tsndr/dbased>"
 copyright = "2026, toby"
-license-file = ["README.md", "0"]
+license-file = ["LICENSE", "0"]
 depends = "$auto, hicolor-icon-theme"
 section = "database"
 priority = "optional"

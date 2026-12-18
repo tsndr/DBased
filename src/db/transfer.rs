@@ -68,7 +68,7 @@ pub async fn run_export(driver: &dyn DatabaseDriver, spec: &ExportSpec) -> Resul
                 fs::create_dir_all(dir)
                     .with_context(|| format!("Failed to create directory '{}'", dir.display()))?;
                 for sel in &active_selections {
-                    let file_path = dir.join(format!("{}.sql", sel.database));
+                    let file_path = safe_export_child_path(dir, &sel.database, Some("sql"))?;
                     let file = File::create(&file_path).with_context(|| {
                         format!("Failed to create '{}'", file_path.display())
                     })?;
@@ -121,13 +121,13 @@ pub async fn run_export(driver: &dyn DatabaseDriver, spec: &ExportSpec) -> Resul
                 let mut total_rows = 0u64;
                 for sel in &active_selections {
                     let target_dir = if total_dbs > 1 {
-                        dir.join(&sel.database)
+                        safe_export_child_path(dir, &sel.database, None)?
                     } else {
                         dir.clone()
                     };
                     fs::create_dir_all(&target_dir)?;
                     for table in &sel.tables {
-                        let csv_path = target_dir.join(format!("{}.csv", table));
+                        let csv_path = safe_export_child_path(&target_dir, table, Some("csv"))?;
                         total_rows +=
                             export_table_to_csv_path(driver, &sel.database, table, &csv_path)
                                 .await?;
@@ -178,13 +178,13 @@ pub async fn run_export(driver: &dyn DatabaseDriver, spec: &ExportSpec) -> Resul
                 let mut total_rows = 0u64;
                 for sel in &active_selections {
                     let target_dir = if total_dbs > 1 {
-                        dir.join(&sel.database)
+                        safe_export_child_path(dir, &sel.database, None)?
                     } else {
                         dir.clone()
                     };
                     fs::create_dir_all(&target_dir)?;
                     for table in &sel.tables {
-                        let json_path = target_dir.join(format!("{}.json", table));
+                        let json_path = safe_export_child_path(&target_dir, table, Some("json"))?;
                         total_rows +=
                             export_table_to_json_path(driver, &sel.database, table, &json_path)
                                 .await?;
@@ -198,6 +198,33 @@ pub async fn run_export(driver: &dyn DatabaseDriver, spec: &ExportSpec) -> Resul
                 ))
             }
         },
+    }
+}
+
+fn safe_export_child_path(base_dir: &Path, name: &str, ext: Option<&str>) -> Result<PathBuf> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return Err(anyhow!(
+            "Unsafe identifier '{}' cannot be used as an export filename",
+            name
+        ));
+    }
+    let file_name = match ext {
+        Some(e) => format!("{}.{}", name, e),
+        None => name.to_string(),
+    };
+    let mut comps = Path::new(&file_name).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(base_dir.join(file_name)),
+        _ => Err(anyhow!(
+            "Unsafe identifier '{}' cannot be used as an export filename",
+            name
+        )),
     }
 }
 
@@ -258,10 +285,19 @@ pub async fn export_selections_to_sql<W: Write>(
             writeln!(writer)?;
         }
 
-        let all_table_infos = driver.list_tables(db).await.unwrap_or_default();
+        let all_table_infos = driver.list_tables(db).await?;
         let mut deferred_constraints = Vec::new();
 
-        for table in &sel.tables {
+        // Export base tables before views so views can safely reference tables regardless of alphabetical order.
+        let (views, regular_tables): (Vec<&String>, Vec<&String>) = sel.tables.iter().partition(|t| {
+            all_table_infos
+                .iter()
+                .find(|ti| &ti.name == *t)
+                .is_some_and(|ti| ti.is_view)
+        });
+        let ordered_objects = regular_tables.into_iter().chain(views.into_iter());
+
+        for table in ordered_objects {
             let is_view = all_table_infos
                 .iter()
                 .find(|ti| &ti.name == table)
@@ -1021,8 +1057,11 @@ async fn import_json_array_into_table(
     let mut total_inserted = 0u64;
     let mut batch: Vec<Vec<DbValue>> = Vec::with_capacity(IMPORT_INSERT_BATCH_SIZE);
 
+    let engine = driver.engine();
     for row_val in rows {
-        let obj = row_val.as_object().unwrap();
+        let obj = row_val
+            .as_object()
+            .ok_or_else(|| anyhow!("JSON array element must be an object"))?;
         let mut row_vals = Vec::with_capacity(present_cols.len());
         for col_info in &present_cols {
             let json_cell = obj
@@ -1035,7 +1074,13 @@ async fn import_json_array_into_table(
             let db_val = match json_cell {
                 None | Some(serde_json::Value::Null) => DbValue::Null,
                 Some(serde_json::Value::String(s)) => coerce_imported_json_str_value(s, col_info),
-                Some(serde_json::Value::Bool(b)) => DbValue::Text(b.to_string()),
+                Some(serde_json::Value::Bool(b)) => {
+                    if engine == DbEngine::MySql {
+                        DbValue::Text(if *b { "1" } else { "0" }.to_string())
+                    } else {
+                        DbValue::Text(b.to_string())
+                    }
+                }
                 Some(serde_json::Value::Number(n)) => DbValue::Text(n.to_string()),
                 Some(other) => DbValue::Text(other.to_string()),
             };
@@ -3360,6 +3405,133 @@ SET FOREIGN_KEY_CHECKS = 1;
             DbValue::Text(format!("User {}", row_count))
         );
 
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_safe_export_child_path_blocks_traversal_and_mysql_json_bool_and_view_order() {
+        let base = PathBuf::from("/tmp/dbased_safe_export_test");
+        assert!(safe_export_child_path(&base, "../evil", Some("sql")).is_err());
+        assert!(safe_export_child_path(&base, "a/b", Some("csv")).is_err());
+        assert!(safe_export_child_path(&base, "a\\b", Some("json")).is_err());
+        assert!(safe_export_child_path(&base, "..", None).is_err());
+        assert!(safe_export_child_path(&base, ".", None).is_err());
+        assert!(safe_export_child_path(&base, "", Some("sql")).is_err());
+        assert_eq!(
+            safe_export_child_path(&base, "orders_2026", Some("sql")).unwrap(),
+            base.join("orders_2026.sql")
+        );
+
+        // Export base tables before views even when the view sorts alphabetically first
+        let mut driver = MockDriver::new(DbEngine::MySql);
+        driver.databases.push("app".to_string());
+        driver
+            .views
+            .insert(("app".to_string(), "a_summary_view".to_string()));
+        driver.schemas.insert(
+            ("app".to_string(), "a_summary_view".to_string()),
+            vec![ColumnInfo {
+                ordinal: 1,
+                name: "id".to_string(),
+                data_type: "int".to_string(),
+                is_nullable: false,
+                is_primary_key: false,
+                default_value: None,
+                extra: String::new(),
+            }],
+        );
+        driver.schemas.insert(
+            ("app".to_string(), "z_flags".to_string()),
+            vec![
+                ColumnInfo {
+                    ordinal: 1,
+                    name: "id".to_string(),
+                    data_type: "int".to_string(),
+                    is_nullable: false,
+                    is_primary_key: true,
+                    default_value: None,
+                    extra: String::new(),
+                },
+                ColumnInfo {
+                    ordinal: 2,
+                    name: "active".to_string(),
+                    data_type: "tinyint(1)".to_string(),
+                    is_nullable: false,
+                    is_primary_key: false,
+                    default_value: None,
+                    extra: String::new(),
+                },
+            ],
+        );
+        driver.custom_ddl.insert(
+            ("app".to_string(), "z_flags".to_string()),
+            TableDdlParts {
+                pre_create_statements: vec![],
+                create_and_indexes_sql: "CREATE TABLE `z_flags` (`id` INT, `active` TINYINT(1));"
+                    .to_string(),
+                post_data_constraints: vec![],
+            },
+        );
+        driver.custom_ddl.insert(
+            ("app".to_string(), "a_summary_view".to_string()),
+            TableDdlParts {
+                pre_create_statements: vec![],
+                create_and_indexes_sql: "CREATE VIEW `a_summary_view` AS SELECT * FROM `z_flags`;"
+                    .to_string(),
+                post_data_constraints: vec![],
+            },
+        );
+
+        let mut sql_out = Vec::new();
+        export_selections_to_sql(
+            &driver,
+            &[DatabaseTableSelection {
+                database: "app".to_string(),
+                tables: vec!["a_summary_view".to_string(), "z_flags".to_string()],
+            }],
+            SqlExportMode::StructureOnly,
+            false,
+            false,
+            &mut sql_out,
+        )
+        .await
+        .unwrap();
+        let sql_str = String::from_utf8(sql_out).unwrap();
+        let table_pos = sql_str.find("CREATE TABLE `z_flags`").unwrap();
+        let view_pos = sql_str.find("CREATE VIEW `a_summary_view`").unwrap();
+        assert!(
+            table_pos < view_pos,
+            "Base tables must be exported before views in SQL output"
+        );
+
+        // MySQL JSON boolean import must encode true/false as 1/0
+        let tmp_dir =
+            std::env::temp_dir().join(format!("dbased_bool_json_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let json_path = tmp_dir.join("z_flags.json");
+        fs::write(
+            &json_path,
+            r#"[{"id": 1, "active": true}, {"id": 2, "active": false}]"#,
+        )
+        .unwrap();
+
+        run_import(
+            &mut driver,
+            &ImportSpec {
+                format: TransferFormat::Json,
+                source: ImportSource::Files(vec![json_path]),
+                target_database: Some("app".to_string()),
+                target_table: Some("z_flags".to_string()),
+                truncate_before_import: false,
+                current_ui_database: Some("app".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+        let imported = driver.rows.lock().unwrap()[&("app".to_string(), "z_flags".to_string())].clone();
+        assert_eq!(imported[0][1], DbValue::Text("1".to_string()));
+        assert_eq!(imported[1][1], DbValue::Text("0".to_string()));
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 }
