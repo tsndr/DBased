@@ -137,7 +137,7 @@
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            <span>Get Packages (.deb, .rpm, Arch, Flatpak, AppImage)</span>
+            <span>Get Packages (AUR, .deb, .rpm, Flatpak, AppImage)</span>
           </a>
           <a
             href="https://github.com/tsndr/dbased/releases/latest"
@@ -498,7 +498,7 @@ Berlin
           <span class="section-eyebrow">Installation &amp; Packages</span>
           <h2 class="section-title">Native packages for every Linux distribution.</h2>
           <p class="section-subtitle">
-            Download prebuilt release artifacts from GitHub Releases or build directly from source with Cargo and Make.
+            Install directly from the Arch User Repository (AUR), download prebuilt release artifacts from GitHub Releases, or build from source with Cargo and Make.
           </p>
         </div>
 
@@ -506,7 +506,7 @@ Berlin
           <div class="distro-tabs" role="tablist" aria-label="Linux Distribution Packages">
             <button type="button" role="tab" aria-selected="true" class="distro-tab active" data-distro="arch">
               <span>Arch Linux</span>
-              <span class="ext-badge">.pkg.tar.zst / PKGBUILD</span>
+              <span class="ext-badge">AUR / .pkg.tar.zst</span>
             </button>
             <button type="button" role="tab" aria-selected="false" class="distro-tab" data-distro="deb">
               <span>Debian / Ubuntu</span>
@@ -534,28 +534,74 @@ Berlin
           <div id="distro-arch" class="distro-panel active" role="tabpanel">
             <div class="distro-panel-grid">
               <div class="distro-info-card">
-                <h4>Arch Linux Package</h4>
-                <p>Built natively with <code>makepkg</code> against system <code>gtk4</code>, <code>libadwaita</code>, and <code>gtksourceview5</code>.</p>
+                <h4>Arch Linux (AUR &amp; Package)</h4>
+                <p>Available on the Arch User Repository as <code>dbased-bin</code> (prebuilt binary) and <code>dbased</code> (build from source), or as a native <code>.pkg.tar.zst</code> package.</p>
                 <ul class="distro-meta-list">
+                  <li>
+                    <span>AUR Packages</span>
+                    <span>
+                      <a href="https://aur.archlinux.org/packages/dbased-bin" target="_blank" rel="noopener noreferrer"><code>dbased-bin</code></a>,
+                      <a href="https://aur.archlinux.org/packages/dbased" target="_blank" rel="noopener noreferrer"><code>dbased</code></a>
+                    </span>
+                  </li>
                   <li><span>Artifact</span><code>dbased-*-x86_64.pkg.tar.zst</code></li>
-                  <li><span>Architecture</span><code>x86_64, aarch64 (PKGBUILD)</code></li>
+                  <li><span>Architecture</span><code>x86_64, aarch64 (source)</code></li>
                   <li><span>Runtime Deps</span><code>gtk4, libadwaita, gtksourceview5</code></li>
                 </ul>
-                <a
-                  href="https://github.com/tsndr/dbased/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-primary btn-sm"
-                  style="width: 100%"
-                >
-                  Download from GitHub Releases
-                </a>
+                <div class="distro-card-actions">
+                  <a
+                    href="https://aur.archlinux.org/packages/dbased-bin"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn btn-primary btn-sm"
+                    style="width: 100%"
+                  >
+                    View on AUR (dbased-bin)
+                  </a>
+                  <a
+                    href="https://github.com/tsndr/dbased/releases/latest"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn btn-secondary btn-sm"
+                    style="width: 100%"
+                  >
+                    Download from GitHub Releases
+                  </a>
+                </div>
               </div>
 
               <div>
                 <div class="cmd-block">
                   <div class="cmd-block-header">
-                    <span>Option 1 — Install prebuilt Arch package from Releases</span>
+                    <span>Option 1 — Install prebuilt binary from AUR (yay / paru)</span>
+                    <button
+                      type="button"
+                      class="copy-icon-btn"
+                      data-copy="yay -S dbased-bin"
+                    >
+                      <span class="copy-label">Copy</span>
+                    </button>
+                  </div>
+                  <pre class="cmd-pre"><code>yay -S dbased-bin   # or: paru -S dbased-bin</code></pre>
+                </div>
+
+                <div class="cmd-block">
+                  <div class="cmd-block-header">
+                    <span>Option 2 — Build from source via AUR</span>
+                    <button
+                      type="button"
+                      class="copy-icon-btn"
+                      data-copy="yay -S dbased"
+                    >
+                      <span class="copy-label">Copy</span>
+                    </button>
+                  </div>
+                  <pre class="cmd-pre"><code>yay -S dbased       # or: paru -S dbased</code></pre>
+                </div>
+
+                <div class="cmd-block">
+                  <div class="cmd-block-header">
+                    <span>Option 3 — Install prebuilt Arch package from Releases</span>
                     <button
                       type="button"
                       class="copy-icon-btn"
@@ -569,7 +615,7 @@ Berlin
 
                 <div class="cmd-block">
                   <div class="cmd-block-header">
-                    <span>Option 2 — Build &amp; install via included PKGBUILD</span>
+                    <span>Option 4 — Build &amp; install via included PKGBUILD</span>
                     <button
                       type="button"
                       class="copy-icon-btn"
@@ -1040,6 +1086,7 @@ sudo make install</code></pre>
       <div class="footer-links">
         <a href="https://github.com/tsndr/dbased" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
         <a href="https://github.com/tsndr/dbased/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://aur.archlinux.org/packages/dbased-bin" target="_blank" rel="noopener noreferrer">AUR</a>
         <a href="https://github.com/tsndr/dbased/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a>
         <a href="https://github.com/tsndr/dbased/blob/main/PKGBUILD" target="_blank" rel="noopener noreferrer">PKGBUILD</a>
         <a href="https://github.com/tsndr/dbased/blob/main/data/dev.tsndr.dbased.flatpak.yml" target="_blank" rel="noopener noreferrer">Flatpak Manifest</a>

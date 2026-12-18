@@ -1020,6 +1020,21 @@ kbd {
   padding-bottom: 0;
 }
 
+.distro-meta-list a {
+  color: var(--accent-blue-bright);
+  transition: opacity 140ms ease;
+}
+
+.distro-meta-list a:hover {
+  text-decoration: underline;
+}
+
+.distro-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* ==========================================================================
    Keyboard Shortcuts & Vim Command Reference
    ========================================================================== */
