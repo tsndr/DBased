@@ -94,6 +94,7 @@ jobs:
           strip -s "${STAGE_DIR}/dbased"
           install -Dm644 Makefile "${STAGE_DIR}/Makefile"
           install -Dm644 README.md "${STAGE_DIR}/README.md"
+          install -Dm644 LICENSE "${STAGE_DIR}/LICENSE"
           install -Dm644 data/${APP_ID}.desktop "${STAGE_DIR}/data/${APP_ID}.desktop"
           install -Dm644 data/${APP_ID}.svg "${STAGE_DIR}/data/${APP_ID}.svg"
           install -Dm644 data/${APP_ID}.metainfo.xml "${STAGE_DIR}/data/${APP_ID}.metainfo.xml"
@@ -364,3 +365,126 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: dist/*
+
+  # ---------------------------------------------------------------------------
+  # 6. Publish to Arch User Repository (AUR: dbased & dbased-bin)
+  # ---------------------------------------------------------------------------
+  publish-aur:
+    name: Publish to Arch AUR
+    needs:
+      - release
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install AUR publishing dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel \
+            curl \
+            git \
+            openssh
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate AUR secrets
+        env:
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          missing=()
+          [ -z "$AUR_USERNAME" ] && missing+=(AUR_USERNAME)
+          [ -z "$AUR_EMAIL" ] && missing+=(AUR_EMAIL)
+          [ -z "$AUR_SSH_PRIVATE_KEY" ] && missing+=(AUR_SSH_PRIVATE_KEY)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub secret(s) for AUR publishing: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Compute release archive SHA256 checksums
+        id: checksums
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          SRC_URL="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/v${VERSION}.tar.gz"
+          BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/dbased-${VERSION}-linux-x86_64.tar.gz"
+
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/source.tar.gz "$SRC_URL"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/binary.tar.gz "$BIN_URL"
+
+          SRC_SHA256="$(sha256sum /tmp/source.tar.gz | awk '{print $1}')"
+          BIN_SHA256="$(sha256sum /tmp/binary.tar.gz | awk '{print $1}')"
+
+          echo "src_sha256=${SRC_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "bin_sha256=${BIN_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Source SHA256: ${SRC_SHA256}"
+          echo "Binary SHA256: ${BIN_SHA256}"
+
+      - name: Publish dbased & dbased-bin to AUR
+        env:
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          VERSION: ${{ steps.checksums.outputs.version }}
+          SRC_SHA256: ${{ steps.checksums.outputs.src_sha256 }}
+          BIN_SHA256: ${{ steps.checksums.outputs.bin_sha256 }}
+        run: |
+          set -euo pipefail
+
+          useradd -m builder
+
+          mkdir -p /root/.ssh
+          chmod 700 /root/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /root/.ssh/aur
+          chmod 600 /root/.ssh/aur
+          ssh-keyscan -H aur.archlinux.org > /root/.ssh/known_hosts 2>/dev/null
+          if [ ! -s /root/.ssh/known_hosts ]; then
+            echo "::error::Failed to retrieve SSH host key for aur.archlinux.org"
+            exit 1
+          fi
+          chmod 644 /root/.ssh/known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i /root/.ssh/aur -o UserKnownHostsFile=/root/.ssh/known_hosts -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+          git config --global user.name "$AUR_USERNAME"
+          git config --global user.email "$AUR_EMAIL"
+          git config --global init.defaultBranch master
+
+          MAINTAINER="${AUR_USERNAME} <${AUR_EMAIL}>"
+
+          publish_pkg() {
+            local pkg="$1"
+            local sha256="$2"
+            local workdir="/tmp/aur-${pkg}"
+
+            echo "::group::Publishing ${pkg} ${VERSION} to AUR"
+            rm -rf "$workdir"
+            git clone "ssh://aur@aur.archlinux.org/${pkg}.git" "$workdir"
+
+            local content
+            content="$(cat ".github/aur/${pkg}/PKGBUILD")"
+            content="${content//__MAINTAINER__/$MAINTAINER}"
+            content="${content//__VERSION__/$VERSION}"
+            content="${content//__SHA256__/$sha256}"
+            printf '%s\n' "$content" > "${workdir}/PKGBUILD"
+
+            chown -R builder:builder "$workdir"
+            su - builder -c "cd '${workdir}' && makepkg --printsrcinfo > .SRCINFO"
+
+            git config --global --add safe.directory "$workdir"
+            git -C "$workdir" add PKGBUILD .SRCINFO
+            if git -C "$workdir" diff --cached --quiet; then
+              echo "No changes for ${pkg} (${VERSION}), skipping push."
+            else
+              git -C "$workdir" commit -m "Update ${pkg} to ${VERSION}"
+              git -C "$workdir" push origin HEAD:master
+            fi
+            echo "::endgroup::"
+          }
+
+          publish_pkg "dbased" "$SRC_SHA256"
+          publish_pkg "dbased-bin" "$BIN_SHA256"

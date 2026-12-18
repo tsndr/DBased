@@ -87,6 +87,21 @@ Inspect database roles and user accounts, toggle `Superuser` and `Can Login` fla
 
 ## Installation
 
+### Arch Linux (AUR)
+
+Install from the Arch User Repository using an AUR helper such as `yay` or `paru`:
+
+- **Prebuilt binary (`dbased-bin`)**:
+  ```bash
+  yay -S dbased-bin
+  # or: paru -S dbased-bin
+  ```
+- **Build from source (`dbased`)**:
+  ```bash
+  yay -S dbased
+  # or: paru -S dbased
+  ```
+
 ### Prebuilt Packages (GitHub Releases)
 
 Download the latest package for your distribution from [GitHub Releases](https://github.com/tsndr/dbased/releases):
