@@ -1,907 +1,616 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DBased — Native GTK4 &amp; Libadwaita Database Client for Linux</title>
-  <meta
-    name="description"
-    content="A fast, native Linux GUI database client for PostgreSQL and MySQL/MariaDB built with Rust, GTK4, Libadwaita, and GtkSourceView 5. Featuring built-in SSH bastion tunneling, foreign-key navigation, and Vim-enabled SQL &amp; JSONB editors."
-  />
-  <meta name="theme-color" content="#3584e4" />
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="DBased — Native GTK4 &amp; Libadwaita Database Client" />
-  <meta
-    property="og:description"
-    content="Lightweight Rust, GTK4 &amp; Libadwaita database client for PostgreSQL and MySQL/MariaDB with SSH bastion tunneling, foreign-key quick jumps, and Vim-powered SQL &amp; JSONB editors."
-  />
-  <meta property="og:image" content="https://raw.githubusercontent.com/tsndr/dbased/main/assets/content.png" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
-    rel="stylesheet"
-  />
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DBased — Native Rust &amp; GTK4 Database Client for Linux</title>
+  <meta name="description" content="Zero Electron overhead. A fast, native Linux database client for PostgreSQL and MySQL/MariaDB built with Rust, GTK4, Libadwaita, and GtkSourceView 5 — featuring SSH bastion tunneling, foreign-key jumps, and modal Vim SQL &amp; JSONB editors.">
+  <meta name="theme-color" content="#151820">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="DBased — Native Rust &amp; GTK4 Database Client for Linux">
+  <meta property="og:description" content="Async Rust + Libadwaita desktop client for PostgreSQL and MySQL/MariaDB with built-in SSH bastion tunneling, foreign-key quick jumps, transactional editing, and modal Vim SQL &amp; JSONB editors.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/tsndr/dbased/main/assets/content.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="DBased — Native Rust &amp; GTK4 Database Client for Linux">
+  <meta name="twitter:description" content="Zero Electron overhead. Async Rust + GTK4 database client for PostgreSQL and MySQL/MariaDB crafted for Linux &amp; Vim.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/tsndr/dbased/main/assets/content.png">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
 </head>
 <body>
-  <!-- Reusable SVG Definitions (App Icon) -->
-  <svg width="0" height="0" style="position:absolute;visibility:hidden" aria-hidden="true">
-    <defs>
-      <linearGradient id="db_bg_main" x1="64" y1="12" x2="64" y2="116" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#262b36"/>
-        <stop offset="1" stop-color="#171a21"/>
-      </linearGradient>
-      <linearGradient id="db_cyl_top" x1="34" y1="30" x2="94" y2="50" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#8ac0f8"/>
-        <stop offset="1" stop-color="#539bf0"/>
-      </linearGradient>
-      <linearGradient id="db_cyl_mid" x1="34" y1="40" x2="94" y2="75" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#539bf0"/>
-        <stop offset="1" stop-color="#3584e4"/>
-      </linearGradient>
-      <linearGradient id="db_cyl_bot" x1="34" y1="70" x2="94" y2="99" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#3584e4"/>
-        <stop offset="1" stop-color="#1c71d8"/>
-      </linearGradient>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-      <symbol id="dbased-app-logo" viewBox="0 0 128 128">
-        <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#db_bg_main)"/>
-        <rect x="12.75" y="12.75" width="102.5" height="102.5" rx="23.25" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5" fill="none"/>
-        <path d="M34 40V51A30 10 0 0 0 94 51V40H34Z" fill="url(#db_cyl_mid)"/>
-        <ellipse cx="64" cy="40" rx="30" ry="10" fill="url(#db_cyl_top)"/>
-        <path d="M34 57A30 10 0 0 0 94 57V69A30 10 0 0 1 34 69V57Z" fill="url(#db_cyl_mid)"/>
-        <path d="M34 75A30 10 0 0 0 94 75V87A30 10 0 0 1 34 87V75Z" fill="url(#db_cyl_bot)"/>
-      </symbol>
-    </defs>
-  </svg>
-
-  <!-- Sticky GNOME Headerbar -->
-  <header class="site-header">
-    <div class="container header-inner">
-      <a href="#" class="brand" aria-label="DBased Home">
-        <svg class="brand-icon" aria-hidden="true"><use href="#dbased-app-logo"></use></svg>
-        <span>DBased</span>
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a href="#top" class="brand">
+        <img src="icon.svg" width="32" height="32" alt="">
+        <span class="brand-name">DBased</span>
+        <span class="brand-tag">GTK4</span>
       </a>
 
-      <nav class="header-nav" aria-label="Primary Navigation">
+      <nav class="header-nav" aria-label="Primary">
+        <a href="#playground" class="nav-link">Live Demo</a>
         <a href="#workspace" class="nav-link">Workspace</a>
-        <a href="#features" class="nav-link">Features</a>
-        <a href="#workflows" class="nav-link">Vim &amp; SQL</a>
-        <a href="#installation" class="nav-link">Installation</a>
+        <a href="#architecture" class="nav-link">Engineering</a>
+        <a href="#installation" class="nav-link">Install</a>
         <a href="#shortcuts" class="nav-link">Shortcuts</a>
-        <a href="#security" class="nav-link">Security</a>
       </nav>
 
       <div class="header-actions">
-        <a
-          href="https://github.com/tsndr/dbased"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn btn-secondary btn-sm"
-        >
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 0.5C5.37 0.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.02 0c2.28-1.55 3.29-1.23 3.29-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.21.7.82.58C20.56 22.3 24 17.8 24 12.5 24 5.87 18.63 0.5 12 0.5z"/>
+        <button type="button" id="cmd-trigger" class="cmd-trigger" aria-haspopup="dialog" aria-controls="vim-palette" title="Open Vim command palette (press :)">
+          <span class="mode-dot" aria-hidden="true"></span>
+          <span id="header-vim-mode">-- NORMAL --</span>
+          <kbd>:</kbd>
+        </button>
+
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle light or dark theme" aria-pressed="false">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
-          <span>GitHub</span>
-        </a>
-        <a href="#installation" class="btn btn-primary btn-sm">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
-          <span>Install</span>
+        </button>
+
+        <a href="https://github.com/tsndr/dbased" class="icon-btn" target="_blank" rel="noopener" aria-label="GitHub Repository">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.02 0c2.28-1.55 3.29-1.23 3.29-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.21.7.82.58C20.56 22.3 24 17.8 24 12.5 24 5.87 18.63.5 12 .5z"></path>
+          </svg>
         </a>
+
+        <a href="#installation" class="btn btn-primary btn-sm">Install</a>
+
+        <button type="button" id="mobile-menu-btn" class="icon-btn mobile-only" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle navigation menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="18" x2="20" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <div class="mobile-drawer-inner">
+        <a href="#playground" class="mobile-nav-link">Live Demo</a>
+        <a href="#workspace" class="mobile-nav-link">Workspace</a>
+        <a href="#architecture" class="mobile-nav-link">Engineering</a>
+        <a href="#installation" class="mobile-nav-link">Install</a>
+        <a href="#shortcuts" class="mobile-nav-link">Shortcuts</a>
+        <button type="button" class="btn btn-glass" data-open-palette>Vim Command Palette (:)</button>
+        <a href="https://github.com/tsndr/dbased" class="btn btn-ghost" target="_blank" rel="noopener">GitHub Repository</a>
+        <a href="#installation" class="btn btn-primary">Install DBased</a>
       </div>
     </div>
   </header>
 
-  <main>
-    <!-- Hero Section -->
-    <section class="hero">
-      <div class="container">
-        <div class="hero-badges">
-          <span class="pill">
-            <span class="pill-dot"></span>
-            GTK4 &amp; Libadwaita
-          </span>
-          <span class="pill pill-rust">Rust 2024 + Tokio + SQLx</span>
-          <span class="pill pill-vim">GtkSourceView 5 Vim Modal</span>
-          <span class="pill">PostgreSQL &amp; MySQL / MariaDB</span>
-        </div>
+  <main id="main">
+    <div id="top"></div>
 
-        <div class="hero-identity">
-          <svg class="hero-app-icon" aria-label="DBased Application Icon">
-            <use href="#dbased-app-logo"></use>
-          </svg>
-          <h1 class="hero-title">
-            Native Linux Database Client.<br />
-            <span class="hero-title-accent">Built for Speed, GNOME &amp; Vim.</span>
-          </h1>
-        </div>
+    <section class="hero" aria-labelledby="hero-title">
+      <canvas id="schema-constellation" class="hero-constellation" aria-hidden="true"></canvas>
 
-        <p class="hero-subtitle">
-          <strong>DBased</strong> is a lightweight, native GTK4 &amp; Libadwaita client for
-          <strong>PostgreSQL</strong> and <strong>MySQL / MariaDB</strong>. Zero Electron bloat—just an
-          async <code>sqlx</code> spreadsheet grid, built-in <code>russh</code> bastion tunneling,
-          foreign-key quick jumps, and Vim-enabled SQL &amp; <code>JSONB</code> editors.
-        </p>
-
-        <div class="hero-cta-row">
-          <a href="#installation" class="btn btn-primary btn-lg">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            <span>Get Packages (AUR, .deb, .rpm, Flatpak, AppImage)</span>
-          </a>
-          <a
-            href="https://github.com/tsndr/dbased/releases/latest"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-secondary btn-lg"
-          >
-            <span>Latest Release</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M7 17L17 7" />
-              <polyline points="7 7 17 7 17 17" />
-            </svg>
-          </a>
-        </div>
-      </div>
-    </section>
-
-    <!-- Interactive Libadwaita Workspace Showcase -->
-    <section id="workspace" class="showcase-section">
-      <div class="container">
-        <div class="adw-switcher-bar">
-          <div class="adw-view-switcher" role="tablist" aria-label="DBased Workspace Views">
-            <button
-              type="button"
-              role="tab"
-              aria-selected="true"
-              class="adw-tab-btn active"
-              data-view="content"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <line x1="3" y1="9" x2="21" y2="9" />
-                <line x1="3" y1="15" x2="21" y2="15" />
-                <line x1="9" y1="9" x2="9" y2="21" />
-              </svg>
-              <span>Content &amp; JSONB</span>
-              <span class="tab-key">1</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              class="adw-tab-btn"
-              data-view="query"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="4 17 10 11 4 5" />
-                <line x1="12" y1="19" x2="20" y2="19" />
-              </svg>
-              <span>SQL Query (Vim)</span>
-              <span class="tab-key">2</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              class="adw-tab-btn"
-              data-view="structure"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="8" y1="6" x2="21" y2="6" />
-                <line x1="8" y1="12" x2="21" y2="12" />
-                <line x1="8" y1="18" x2="21" y2="18" />
-                <line x1="3" y1="6" x2="3.01" y2="6" />
-                <line x1="3" y1="12" x2="3.01" y2="12" />
-                <line x1="3" y1="18" x2="3.01" y2="18" />
-              </svg>
-              <span>Table Structure</span>
-              <span class="tab-key">3</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              class="adw-tab-btn"
-              data-view="relations"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="18" cy="5" r="3" />
-                <circle cx="6" cy="12" r="3" />
-                <circle cx="18" cy="19" r="3" />
-                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
-                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-              </svg>
-              <span>FK Relations</span>
-              <span class="tab-key">4</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              class="adw-tab-btn"
-              data-view="users"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-              <span>Users &amp; Perms</span>
-              <span class="tab-key">5</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              class="adw-tab-btn"
-              data-view="connection"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-              <span>Connection &amp; SSH</span>
-              <span class="tab-key">6</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="showcase-window-wrap">
-          <div class="showcase-glow" aria-hidden="true"></div>
-          <div id="showcase-frame" class="showcase-frame" title="Click to inspect full-resolution screenshot">
-            <img
-              id="showcase-img"
-              class="showcase-img"
-              src="assets/content.png"
-              onerror="if(!this.dataset.p){this.dataset.p=1;this.src='../assets/content.png';}else if(!this.dataset.r){this.dataset.r=1;this.src='https://raw.githubusercontent.com/tsndr/dbased/main/assets/content.png';}"
-              alt="DBased Table Content View and Multiline JSONB Vim Editor"
-              width="1240"
-              height="800"
-            />
-            <span class="showcase-zoom-hint">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                <line x1="11" y1="8" x2="11" y2="14"></line>
-                <line x1="8" y1="11" x2="14" y2="11"></line>
-              </svg>
-              Click image to enlarge · Press 1–6 to switch tabs
-            </span>
-          </div>
-
-          <div class="showcase-caption-card">
-            <div class="caption-main">
-              <div class="caption-title-row">
-                <span id="caption-badge" class="caption-badge">Content View</span>
-                <h2 id="caption-title" class="caption-title">
-                  Spreadsheet Data Grid, Inline ENUMs &amp; Multiline JSONB Vim Inspector
-                </h2>
-              </div>
-              <p id="caption-desc" class="caption-desc">
-                Browse and filter rows at native speed, edit cells inline (including native ENUM dropdown selectors) with transactional batch commits, jump across foreign keys (&gt;), and inspect JSON/JSONB/XML/TEXT columns in a side-by-side GtkSourceView 5 Vim panel.
-              </p>
-            </div>
-            <div id="caption-shortcuts" class="caption-shortcuts">
-              <span class="shortcut-chip"><kbd>Ctrl</kbd><span>+</span><kbd>S</kbd> <span>Commit batch edits</span></span>
-              <span class="shortcut-chip"><kbd>:w</kbd> <span>Stage JSONB cell</span></span>
-              <span class="shortcut-chip"><kbd>:wq</kbd> <span>Stage &amp; close panel</span></span>
-              <span class="shortcut-chip"><kbd>Alt</kbd><span>+</span><kbd>←</kbd> <span>FK jump back</span></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Core Features Bento Grid -->
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Engineered in Rust</span>
-          <h2 class="section-title">Everything you need in a database workspace. Zero webview lag.</h2>
-          <p class="section-subtitle">
-            Designed around GNOME Human Interface Guidelines and keyboard-first workflows, DBased runs queries and SSH tunnels on a dedicated Tokio worker pool so the UI stays locked at native frame rates.
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="hero-eyebrow">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            Native Rust + GTK4 · PostgreSQL &amp; MySQL / MariaDB
           </p>
+          <h1 id="hero-title" class="hero-title">
+            Databases at <span class="headline-accent">native speed.</span><br>Crafted for Linux &amp; Vim.
+          </h1>
+          <p class="hero-lead">
+            Zero Electron overhead. An async Rust + Libadwaita desktop client with built-in SSH bastion tunneling, foreign-key jumps, transactional inline editing, and modal Vim SQL &amp; JSONB editors.
+          </p>
+          <div class="hero-ctas">
+            <a href="#installation" class="btn btn-primary btn-lg">Install DBased</a>
+            <a href="#playground" class="btn btn-glass btn-lg">Try Live Sandbox</a>
+            <a href="https://github.com/tsndr/dbased/releases/latest" class="btn btn-ghost btn-lg" target="_blank" rel="noopener">v0.3.5 Releases</a>
+          </div>
+          <div class="hero-metrics">
+            <div class="metric-item">
+              <strong class="metric-value">~5 MB</strong>
+              <span class="metric-label">Native binary</span>
+            </div>
+            <div class="metric-item">
+              <strong class="metric-value">14 ms</strong>
+              <span class="metric-label">Query render</span>
+            </div>
+            <div class="metric-item">
+              <strong class="metric-value">0</strong>
+              <span class="metric-label">Electron threads</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="stage-tilt" id="hero-tilt">
+            <div class="stage-window">
+              <img id="hero-img" src="assets/content.png" alt="DBased content browser showing PostgreSQL orders table with inline editing and side JSONB Vim editor" width="1440" height="920" fetchpriority="high">
+            </div>
+            <a href="#playground" class="stage-chip stage-chip--fk" data-jump-target="playground">
+              <span class="chip-kbd">&gt;</span> FK Quick-Jump
+            </a>
+            <a href="#playground" class="stage-chip stage-chip--dirty" data-jump-target="playground">
+              <span class="chip-dot chip-dot--amber" aria-hidden="true"></span> Dirty Cell · Ctrl+S
+            </a>
+            <a href="#workspace" class="stage-chip stage-chip--vim" data-jump-target="workspace">
+              <span class="chip-mono">-- NORMAL --</span> :wq
+            </a>
+          </div>
+          <p class="stage-hint">Tip: press <kbd>:</kbd> anywhere to open the Vim command palette</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="playground" class="section section-playground" aria-labelledby="playground-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-eyebrow">Interactive Sandbox</p>
+          <h2 id="playground-title">Feel DBased in five seconds.</h2>
+          <p class="section-subtitle">Edit a status cell and press Ctrl+S to commit, click &gt; to follow a foreign key, filter with real WHERE clauses, or run SQL with :r.</p>
+        </div>
+
+        <div class="workbench-window">
+          <div class="wb-headerbar">
+            <div class="wb-title-group">
+              <span class="wb-window-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="wb-conn-pill"><span class="conn-dot" aria-hidden="true"></span>ecommerce_prod · PostgreSQL 16.4</span>
+            </div>
+
+            <div class="wb-mode-tabs" role="tablist" aria-label="Sandbox mode">
+              <button type="button" class="wb-tab active" role="tab" id="wb-tab-grid" aria-selected="true" aria-controls="wb-panel-grid" data-wb-tab="grid">Content Grid</button>
+              <button type="button" class="wb-tab" role="tab" id="wb-tab-sql" aria-selected="false" aria-controls="wb-panel-sql" data-wb-tab="sql">Vim SQL Editor</button>
+            </div>
+
+            <button type="button" id="wb-reset" class="btn btn-ghost btn-xs">Reset Data</button>
+          </div>
+
+          <div id="wb-panel-grid" class="wb-panel" role="tabpanel" aria-labelledby="wb-tab-grid">
+            <div class="wb-toolbar">
+              <div class="wb-nav-group">
+                <button type="button" id="wb-back" class="wb-icon-btn" title="Back (Alt+Left)" aria-label="Navigate back" disabled>&larr;</button>
+                <button type="button" id="wb-fwd" class="wb-icon-btn" title="Forward (Alt+Right)" aria-label="Navigate forward" disabled>&rarr;</button>
+                <span id="wb-table-badge" class="wb-table-badge">orders</span>
+              </div>
+
+              <div class="wb-filter-wrap">
+                <input type="text" id="wb-filter" class="wb-filter-input" placeholder="Search text or SQL filter (e.g. WHERE total_amount > 250)..." aria-label="Filter rows">
+              </div>
+
+              <div class="wb-action-group">
+                <button type="button" id="wb-commit" class="btn btn-commit" disabled>Commit 0 Change(s) <kbd>Ctrl+S</kbd></button>
+              </div>
+            </div>
+
+            <div class="wb-quick-filters">
+              <span class="wb-quick-label">Try:</span>
+              <button type="button" class="wb-chip" data-wb-filter="WHERE status = 'shipped'">WHERE status = 'shipped'</button>
+              <button type="button" class="wb-chip" data-wb-filter="WHERE total_amount > 250">WHERE total_amount &gt; 250</button>
+              <button type="button" class="wb-chip" data-wb-filter="Clara">Clara</button>
+              <button type="button" class="wb-chip" data-wb-filter="">All rows</button>
+            </div>
+
+            <div class="wb-split">
+              <div class="wb-grid-wrap">
+                <table class="wb-grid" id="wb-grid">
+                  <thead></thead>
+                  <tbody></tbody>
+                </table>
+                <div id="wb-grid-footer" class="wb-grid-footer"></div>
+              </div>
+
+              <div class="wb-inspector">
+                <div class="wb-inspector-head">
+                  <span id="wb-inspector-title">metadata · jsonb</span>
+                  <button type="button" id="wb-json-apply" class="btn btn-primary btn-xs">Stage (:w)</button>
+                </div>
+                <textarea id="wb-json-input" class="wb-code-area" spellcheck="false" aria-label="JSONB cell editor"></textarea>
+                <div class="wb-vim-bar">
+                  <span id="wb-vim-mode" class="vim-mode-tag">-- NORMAL --</span>
+                  <span id="wb-vim-pos">Ln 1, Col 1</span>
+                  <span class="vim-hint">Click any cell to stage · &gt; jumps FK</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="wb-panel-sql" class="wb-panel" role="tabpanel" aria-labelledby="wb-tab-sql" hidden>
+            <div class="wb-toolbar">
+              <div class="wb-preset-group">
+                <button type="button" class="wb-chip" data-sql-preset="ltv">Customer LTV</button>
+                <button type="button" class="wb-chip" data-sql-preset="pending">Open Orders</button>
+                <button type="button" class="wb-chip" data-sql-preset="high">Orders &gt; €250</button>
+              </div>
+
+              <div class="wb-action-group">
+                <button type="button" id="wb-sql-run" class="btn btn-primary btn-sm">Run (:r) <kbd>Ctrl+Enter</kbd></button>
+              </div>
+            </div>
+
+            <div class="wb-sql-editor-wrap">
+              <textarea id="wb-sql-editor" class="wb-code-area wb-sql-area" spellcheck="false" aria-label="SQL query editor"></textarea>
+              <div class="wb-vim-bar">
+                <span id="wb-sql-mode" class="vim-mode-tag">-- NORMAL --</span>
+                <span class="wb-cmd-inline">
+                  <label for="wb-sql-cmd" class="sr-only">Vim command</label>
+                  <input type="text" id="wb-sql-cmd" class="wb-cmd-input" placeholder=":r to run">
+                </span>
+                <span id="wb-sql-meta" class="vim-hint">Ready</span>
+              </div>
+            </div>
+
+            <div class="wb-sql-results-wrap">
+              <table class="wb-grid" id="wb-sql-results">
+                <thead></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="wb-toast" class="wb-toast" role="status" aria-live="polite" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="workspace" class="section section-workspace" aria-labelledby="workspace-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-eyebrow">Native Libadwaita Workspace</p>
+          <h2 id="workspace-title">Six focused views. Zero clutter.</h2>
+          <p class="section-subtitle">Explore the real GTK4 interface — press 1–6 to switch views, inspect interactive callout pins, or click any frame for full-screen gallery view.</p>
+        </div>
+
+        <div class="view-dock-wrap">
+          <div class="view-dock" id="view-dock" role="tablist" aria-label="Workspace views">
+            <span class="view-dock-indicator" id="view-dock-indicator" aria-hidden="true"></span>
+            <button type="button" class="view-tab active" role="tab" id="tab-content" data-view="content" aria-selected="true" aria-controls="showcase-stage">Content <kbd>1</kbd></button>
+            <button type="button" class="view-tab" role="tab" id="tab-query" data-view="query" aria-selected="false" aria-controls="showcase-stage">SQL Query <kbd>2</kbd></button>
+            <button type="button" class="view-tab" role="tab" id="tab-structure" data-view="structure" aria-selected="false" aria-controls="showcase-stage">Structure <kbd>3</kbd></button>
+            <button type="button" class="view-tab" role="tab" id="tab-relations" data-view="relations" aria-selected="false" aria-controls="showcase-stage">Relations <kbd>4</kbd></button>
+            <button type="button" class="view-tab" role="tab" id="tab-users" data-view="users" aria-selected="false" aria-controls="showcase-stage">Users &amp; ACL <kbd>5</kbd></button>
+            <button type="button" class="view-tab" role="tab" id="tab-connection" data-view="connection" aria-selected="false" aria-controls="showcase-stage">Connections <kbd>6</kbd></button>
+          </div>
+        </div>
+
+        <div class="showcase-frame" id="showcase-stage" role="tabpanel" aria-labelledby="tab-content">
+          <div class="showcase-canvas">
+            <img id="showcase-img" src="assets/content.png" alt="DBased Content Grid and JSONB Vim Inspector" width="1440" height="920">
+            <div id="showcase-hotspots" class="showcase-hotspots" aria-label="Feature callout pins"></div>
+            <div class="showcase-overlay-bar">
+              <button type="button" id="hotspot-toggle" class="overlay-pill" aria-pressed="true">Pins: On</button>
+              <button type="button" id="showcase-zoom" class="overlay-pill">Expand Gallery</button>
+            </div>
+          </div>
+
+          <div class="showcase-meta">
+            <div class="showcase-meta-main">
+              <span id="showcase-badge" class="meta-badge">Content &amp; JSONB</span>
+              <h3 id="showcase-title">Spreadsheet grid with inline ENUMs, dirty-cell staging &amp; Vim JSONB split</h3>
+              <p id="showcase-desc">Browse large tables with auto-fit columns, inline ENUM pickers, amber dirty-cell highlighting, foreign-key jumps, and a side-by-side GtkSourceView Vim inspector.</p>
+            </div>
+
+            <div class="showcase-meta-side">
+              <div id="showcase-pin-card" class="pin-card">
+                <strong>Selected Highlight</strong>
+                <p id="showcase-pin-text">Click any glowing pin on the screenshot to inspect native UI details.</p>
+              </div>
+              <div id="showcase-chips" class="chip-row"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section section-bento" aria-labelledby="bento-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-eyebrow">Engineered in Rust</p>
+          <h2 id="bento-title">Native muscle under a calm GNOME surface.</h2>
+          <p class="section-subtitle">Every kilobyte and millisecond is accounted for — pure Rust async drivers, built-in SSH tunneling, OS keyring security, and zero browser runtime.</p>
         </div>
 
         <div class="bento-grid">
-          <!-- Feature 1 -->
-          <article class="feature-card">
-            <div class="feature-icon-wrap">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <path d="M3 9h18" />
-                <path d="M9 21V9" />
-              </svg>
-            </div>
-            <h3 class="feature-title">Spreadsheet Grid, Inline ENUMs &amp; FK Jumps</h3>
-            <p class="feature-desc">
-              Auto-fitted resizable columns, single-click sorting, inline cell editing with native <code>ENUM</code> dropdowns, and transactional batch commits (<code>Ctrl+S</code>). Click <code>&gt;</code> in any foreign-key cell to jump to the parent row with full <code>Alt+Left</code> / <code>Alt+Right</code> history.
-            </p>
-            <div class="feature-tags">
-              <span class="tech-tag">Ctrl+S Batch Commit</span>
-              <span class="tech-tag">ENUM Dropdowns</span>
-              <span class="tech-tag">FK Navigation</span>
-            </div>
-          </article>
-
-          <!-- Feature 2 -->
-          <article class="feature-card">
-            <div class="feature-icon-wrap green">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="4 17 10 11 4 5" />
-                <line x1="12" y1="19" x2="20" y2="19" />
-              </svg>
-            </div>
-            <h3 class="feature-title">Dual Vim-Powered Editors</h3>
-            <p class="feature-desc">
-              First-class <code>GtkSourceView 5</code> Vim emulation in both the <strong>SQL Query Editor</strong> and the side-by-side <strong>Multiline Cell Inspector</strong> for <code>JSON</code>, <code>JSONB</code>, <code>XML</code>, and <code>TEXT</code> payloads. Use <code>:w</code>, <code>:q</code>, <code>:wq</code>, and <code>:r</code> without leaving the home row.
-            </p>
-            <div class="feature-tags">
-              <span class="tech-tag">NORMAL / INSERT / VISUAL</span>
-              <span class="tech-tag">GtkSourceView 5.10</span>
+          <article class="bento-card bento-perf span-7" data-reveal>
+            <p class="card-eyebrow">Footprint &amp; Speed</p>
+            <h3>Instant cold start. Fraction of the RAM.</h3>
+            <p>Compiled directly to native machine code with Rust, Tokio, SQLx, and GTK4 — keeping memory flat and queries snappy without spinning up Chromium.</p>
+            <div class="perf-bars">
+              <div class="perf-row">
+                <div class="perf-label-row">
+                  <span>DBased (Rust + GTK4)</span>
+                  <span class="perf-stat">~28 MB RAM · ~5 MB binary</span>
+                </div>
+                <div class="perf-track">
+                  <div class="perf-fill perf-fill--dbased" style="--target: 12%"></div>
+                </div>
+              </div>
+              <div class="perf-row">
+                <div class="perf-label-row">
+                  <span>Typical Electron DB Client</span>
+                  <span class="perf-stat">~420 MB RAM · ~180 MB bundle</span>
+                </div>
+                <div class="perf-track">
+                  <div class="perf-fill perf-fill--electron" style="--target: 96%"></div>
+                </div>
+              </div>
+              <div class="perf-row">
+                <div class="perf-label-row">
+                  <span>Cold Start to Query</span>
+                  <span class="perf-stat">DBased &lt; 180 ms vs Electron 2.4 s</span>
+                </div>
+                <div class="perf-track">
+                  <div class="perf-fill perf-fill--speed" style="--target: 14%"></div>
+                </div>
+              </div>
             </div>
           </article>
 
-          <!-- Feature 3 -->
-          <article class="feature-card">
-            <div class="feature-icon-wrap">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <article class="bento-card bento-ssh span-5" data-reveal>
+            <p class="card-eyebrow">Built-in russh Tunneling</p>
+            <h3>Direct to private subnets via SSH bastion.</h3>
+            <p>Authenticate with password or Ed25519/RSA private key + passphrase inside the app — pure async Rust port forwarding with zero external SSH CLI processes.</p>
+            <div class="ssh-diagram">
+              <svg viewBox="0 0 360 110" width="360" height="110" role="img" aria-label="Encrypted russh tunnel connecting DBased through an SSH Bastion to PostgreSQL or MySQL">
+                <line x1="68" y1="50" x2="152" y2="50" class="ssh-wire-base" stroke="currentColor" stroke-opacity="0.18" stroke-width="2"></line>
+                <line x1="208" y1="50" x2="292" y2="50" class="ssh-wire-base" stroke="currentColor" stroke-opacity="0.18" stroke-width="2"></line>
+                <line x1="68" y1="50" x2="152" y2="50" class="ssh-wire-flow" stroke="#3584e4" stroke-width="2.5" stroke-dasharray="6 6" stroke-linecap="round"></line>
+                <line x1="208" y1="50" x2="292" y2="50" class="ssh-wire-flow" stroke="#33d17a" stroke-width="2.5" stroke-dasharray="6 6" stroke-linecap="round"></line>
+
+                <g transform="translate(46 50)">
+                  <circle r="24" fill="#3584e4" fill-opacity="0.14" stroke="#3584e4" stroke-opacity="0.5" stroke-width="1.5"></circle>
+                  <circle r="15" fill="#1c2230" stroke="#62a0ea" stroke-width="1.5"></circle>
+                  <rect x="-7" y="-6" width="14" height="12" rx="3" fill="none" stroke="#8ac0f8" stroke-width="1.5"></rect>
+                  <text y="39" text-anchor="middle" fill="currentColor" font-size="11" font-family="JetBrains Mono, monospace">DBased</text>
+                </g>
+
+                <g transform="translate(180 50)">
+                  <circle r="27" fill="#33d17a" fill-opacity="0.12" stroke="#33d17a" stroke-opacity="0.55" stroke-width="1.5"></circle>
+                  <circle r="17" fill="#1c2230" stroke="#33d17a" stroke-width="1.5"></circle>
+                  <rect x="-6" y="-1" width="12" height="9" rx="2" fill="none" stroke="#57e389" stroke-width="1.5"></rect>
+                  <path d="M-3 -1v-3a3 3 0 0 1 6 0v3" fill="none" stroke="#57e389" stroke-width="1.5"></path>
+                  <text y="39" text-anchor="middle" fill="currentColor" font-size="11" font-family="JetBrains Mono, monospace">SSH Bastion</text>
+                </g>
+
+                <g transform="translate(314 50)">
+                  <circle r="24" fill="#f5c211" fill-opacity="0.12" stroke="#f5c211" stroke-opacity="0.5" stroke-width="1.5"></circle>
+                  <circle r="15" fill="#1c2230" stroke="#f6d32d" stroke-width="1.5"></circle>
+                  <ellipse cx="0" cy="-4" rx="7" ry="2.8" fill="none" stroke="#f9f06b" stroke-width="1.4"></ellipse>
+                  <path d="M-7 -4v8c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-8" fill="none" stroke="#f9f06b" stroke-width="1.4"></path>
+                  <text y="39" text-anchor="middle" fill="currentColor" font-size="11" font-family="JetBrains Mono, monospace">PG / MySQL</text>
+                </g>
               </svg>
-            </div>
-            <h3 class="feature-title">Built-in SSH Bastion Tunneling</h3>
-            <p class="feature-desc">
-              Connect through encrypted SSH jump hosts directly inside DBased without external terminal wrappers. Powered by pure-Rust <code>russh</code> with support for both <strong>Password</strong> and <strong>Private Key</strong> authentication plus JSON bookmark import/export.
-            </p>
-            <div class="feature-tags">
-              <span class="tech-tag">russh 0.49</span>
-              <span class="tech-tag">Ed25519 / RSA Keys</span>
-              <span class="tech-tag">Bookmark Sync</span>
             </div>
           </article>
 
-          <!-- Feature 4 -->
-          <article class="feature-card">
-            <div class="feature-icon-wrap amber">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="8" y1="6" x2="21" y2="6" />
-                <line x1="8" y1="12" x2="21" y2="12" />
-                <line x1="8" y1="18" x2="21" y2="18" />
-                <circle cx="4" cy="6" r="1" />
-                <circle cx="4" cy="12" r="1" />
-                <circle cx="4" cy="18" r="1" />
-              </svg>
-            </div>
-            <h3 class="feature-title">Schema, Indexes &amp; Column Reordering</h3>
-            <p class="feature-desc">
-              Add, modify, or drop columns and indexes (<code>BTREE</code>, <code>GIN</code>, <code>UNIQUE</code>, <code>HASH</code>) via guided dialogs, and drag rows to reorder columns—using native <code>ALTER TABLE</code> on MySQL and a transactional rebuild preserving FKs, indexes, and views on PostgreSQL.
-            </p>
-            <div class="feature-tags">
-              <span class="tech-tag">Indexes Panel</span>
-              <span class="tech-tag">Drag-and-Drop Columns</span>
+          <article class="bento-card bento-schema span-5" data-reveal>
+            <p class="card-eyebrow">Drag-and-Drop Schema</p>
+            <h3>Reorder columns safely across engines.</h3>
+            <div class="schema-demo">
+              <div class="schema-dialects" role="group" aria-label="SQL dialect">
+                <button type="button" class="schema-dialect-btn active" data-schema-dialect="pg">PostgreSQL</button>
+                <button type="button" class="schema-dialect-btn" data-schema-dialect="mysql">MySQL / MariaDB</button>
+              </div>
+              <ul id="schema-col-list" class="schema-col-list"></ul>
+              <pre class="schema-sql-preview"><code id="schema-sql-code"></code></pre>
             </div>
           </article>
 
-          <!-- Feature 5 -->
-          <article class="feature-card">
-            <div class="feature-icon-wrap">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-            </div>
-            <h3 class="feature-title">Users &amp; Per-Database Permissions</h3>
-            <p class="feature-desc">
-              Manage PostgreSQL roles and MySQL/MariaDB accounts from a dedicated workspace view. Create or drop users, rotate passwords, toggle <code>Superuser</code> and <code>Can Login</code> attributes, and grant or revoke per-database <code>READ</code>, <code>READ + WRITE</code>, or <code>ALL PRIVILEGES</code>.
-            </p>
-            <div class="feature-tags">
-              <span class="tech-tag">Role &amp; Account CRUD</span>
-              <span class="tech-tag">Per-DB ACL Grants</span>
-            </div>
-          </article>
-
-          <!-- Feature 6 -->
-          <article class="feature-card">
-            <div class="feature-icon-wrap green">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <ellipse cx="12" cy="5" rx="9" ry="3" />
-                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-              </svg>
-            </div>
-            <h3 class="feature-title">Database Import, Export &amp; Async Drivers</h3>
-            <p class="feature-desc">
-              Powered by <code>sqlx</code> with <code>runtime-tokio-rustls</code>. Create new databases with custom encoding/collations, import <code>.sql</code> scripts directly from the sidebar, or export full databases and tables to <strong>SQL</strong>, <strong>CSV</strong>, or <strong>JSON</strong>.
-            </p>
-            <div class="feature-tags">
-              <span class="tech-tag">SQL / CSV / JSON Export</span>
-              <span class="tech-tag">sqlx 0.8 + tokio</span>
+          <article class="bento-card bento-security span-7" data-reveal>
+            <p class="card-eyebrow">Security, RBAC &amp; Data Mobility</p>
+            <h3>Keyring-backed credentials. Full DBA control.</h3>
+            <div class="security-pillars">
+              <div class="pillar-item">
+                <h4>OS Keyring (<code>oo7</code>)</h4>
+                <p>Stores secrets via D-Bus Secret Service (GNOME Keyring, KeePassXC, KWallet) with <code>0600</code> <code>~/.config/dbased/.credentials.toml</code> fallback and JSON bookmark import/export.</p>
+              </div>
+              <div class="pillar-item">
+                <h4>Roles &amp; Per-DB ACLs</h4>
+                <p>Manage PostgreSQL roles and MySQL <code>user@host</code> accounts, toggle Superuser/Login flags, rotate passwords, and grant <code>READ</code>, <code>READ+WRITE</code>, or <code>ALL</code>.</p>
+              </div>
+              <div class="pillar-item">
+                <h4>SQL / CSV / JSON Transfer</h4>
+                <p>Run non-blocking <code>sqlx</code> + <code>tokio</code> dumps, execute <code>.sql</code> scripts directly from disk, and export full tables or query results in one click.</p>
+              </div>
             </div>
           </article>
-        </div>
-
-        <!-- Dual Workflow Showcase -->
-        <div id="workflows" class="workflow-split">
-          <div class="terminal-card">
-            <div class="terminal-header">
-              <span>SQL Query Editor &amp; Visual Selection Execution</span>
-              <span class="terminal-header-badge">GtkSourceView 5 · Vim</span>
-            </div>
-            <pre class="terminal-body"><code><span class="sql-comment">-- Execute full buffer or active VISUAL selection (Ctrl+Enter or :r)</span>
-<span class="sql-kw">SELECT</span>
-  c.email,
-  c.full_name,
-  <span class="sql-fn">COUNT</span>(o.id) <span class="sql-kw">AS</span> total_orders,
-  <span class="sql-fn">SUM</span>(o.total_eur) <span class="sql-kw">AS</span> lifetime_revenue_eur
-<span class="sql-kw">FROM</span> customers c
-<span class="sql-kw">JOIN</span> orders o <span class="sql-kw">ON</span> o.customer_id = c.id
-<span class="sql-kw">WHERE</span> o.status <span class="sql-kw">IN</span> (<span class="sql-str">'shipped'</span>, <span class="sql-str">'delivered'</span>)
-<span class="sql-kw">GROUP BY</span> c.id, c.email, c.full_name
-<span class="sql-kw">ORDER BY</span> lifetime_revenue_eur <span class="sql-kw">DESC</span>
-<span class="sql-kw">LIMIT</span> <span class="sql-num">6</span>;</code></pre>
-            <div class="vim-statusbar">
-              <span class="vim-mode-pill">-- NORMAL --</span>
-              <span>Query Results — 6 row(s) returned in 4 ms · :r run · :w save</span>
-            </div>
-          </div>
-
-          <div class="terminal-card">
-            <div class="terminal-header">
-              <span>Dual-Mode Content Filter Bar</span>
-              <span class="terminal-header-badge">Free-Text &amp; Raw WHERE</span>
-            </div>
-            <pre class="terminal-body"><code><span class="sql-comment">-- Mode 1: Type any search term to filter across all columns</span>
-<span class="sql-comment">-- Automatically expands to CAST(col AS TEXT) ILIKE '%Berlin%'</span>
-Berlin
-
-<span class="sql-comment">-- Mode 2: Prefix with WHERE for custom SQL predicates</span>
-<span class="sql-kw">WHERE</span> total_eur &gt; <span class="sql-num">100</span> <span class="sql-kw">AND</span> status = <span class="sql-str">'shipped'</span>
-
-<span class="sql-comment">-- Side-by-Side JSONB Cell Inspector (:wq to stage &amp; close)</span>
-{
-  <span class="sql-fn">"carrier"</span>: <span class="sql-str">"DHL Express"</span>,
-  <span class="sql-fn">"priority"</span>: <span class="sql-str">"express_24h"</span>,
-  <span class="sql-fn">"insured"</span>: <span class="sql-kw">true</span>
-}</code></pre>
-            <div class="vim-statusbar">
-              <span class="vim-mode-pill">:wq</span>
-              <span>Stages cell as dirty · Commit all staged rows in a transaction with Ctrl+S</span>
-            </div>
-          </div>
         </div>
       </div>
     </section>
 
-    <!-- Installation Section -->
-    <section id="installation" class="section">
+    <section id="installation" class="section section-install" aria-labelledby="install-title">
       <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Installation &amp; Packages</span>
-          <h2 class="section-title">Native packages for every Linux distribution.</h2>
-          <p class="section-subtitle">
-            Install directly from the Arch User Repository (AUR), download prebuilt release artifacts from GitHub Releases, or build from source with Cargo and Make.
-          </p>
+        <div class="section-head">
+          <p class="section-eyebrow">Install on Linux</p>
+          <h2 id="install-title">Up and running in one command.</h2>
+          <p class="section-subtitle">Prebuilt packages with SHA256SUMS for every major Linux distribution, or build directly from source.</p>
         </div>
 
-        <div class="install-box">
-          <div class="distro-tabs" role="tablist" aria-label="Linux Distribution Packages">
-            <button type="button" role="tab" aria-selected="true" class="distro-tab active" data-distro="arch">
-              <span>Arch Linux</span>
-              <span class="ext-badge">AUR / .pkg.tar.zst</span>
-            </button>
-            <button type="button" role="tab" aria-selected="false" class="distro-tab" data-distro="deb">
-              <span>Debian / Ubuntu</span>
-              <span class="ext-badge">.deb</span>
-            </button>
-            <button type="button" role="tab" aria-selected="false" class="distro-tab" data-distro="rpm">
-              <span>Fedora / RHEL</span>
-              <span class="ext-badge">.rpm</span>
-            </button>
-            <button type="button" role="tab" aria-selected="false" class="distro-tab" data-distro="flatpak">
-              <span>Flatpak</span>
-              <span class="ext-badge">.flatpak</span>
-            </button>
-            <button type="button" role="tab" aria-selected="false" class="distro-tab" data-distro="appimage">
-              <span>AppImage &amp; Tarball</span>
-              <span class="ext-badge">.AppImage / .tar.gz</span>
-            </button>
-            <button type="button" role="tab" aria-selected="false" class="distro-tab" data-distro="source">
-              <span>Build from Source</span>
-              <span class="ext-badge">Cargo / Make</span>
-            </button>
+        <div class="install-shell">
+          <div class="distro-tabs" role="tablist" aria-label="Linux distributions">
+            <button type="button" class="distro-tab active" role="tab" id="dtab-arch" data-distro="arch" aria-controls="dpanel-arch" aria-selected="true">Arch Linux</button>
+            <button type="button" class="distro-tab" role="tab" id="dtab-debian" data-distro="debian" aria-controls="dpanel-debian" aria-selected="false">Debian / Ubuntu</button>
+            <button type="button" class="distro-tab" role="tab" id="dtab-fedora" data-distro="fedora" aria-controls="dpanel-fedora" aria-selected="false">Fedora / RHEL</button>
+            <button type="button" class="distro-tab" role="tab" id="dtab-flatpak" data-distro="flatpak" aria-controls="dpanel-flatpak" aria-selected="false">Flatpak</button>
+            <button type="button" class="distro-tab" role="tab" id="dtab-appimage" data-distro="appimage" aria-controls="dpanel-appimage" aria-selected="false">AppImage &amp; Tarball</button>
+            <button type="button" class="distro-tab" role="tab" id="dtab-source" data-distro="source" aria-controls="dpanel-source" aria-selected="false">Build from Source</button>
           </div>
 
-          <!-- Arch Linux Panel -->
-          <div id="distro-arch" class="distro-panel active" role="tabpanel">
-            <div class="distro-panel-grid">
-              <div class="distro-info-card">
-                <h4>Arch Linux (AUR &amp; Package)</h4>
-                <p>Available on the Arch User Repository as <code>dbased-bin</code> (prebuilt binary) and <code>dbased</code> (build from source), or as a native <code>.pkg.tar.zst</code> package.</p>
-                <ul class="distro-meta-list">
-                  <li>
-                    <span>AUR Packages</span>
-                    <span>
-                      <a href="https://aur.archlinux.org/packages/dbased-bin" target="_blank" rel="noopener noreferrer"><code>dbased-bin</code></a>,
-                      <a href="https://aur.archlinux.org/packages/dbased" target="_blank" rel="noopener noreferrer"><code>dbased</code></a>
-                    </span>
-                  </li>
-                  <li><span>Artifact</span><code>dbased-*-x86_64.pkg.tar.zst</code></li>
-                  <li><span>Architecture</span><code>x86_64, aarch64 (source)</code></li>
-                  <li><span>Runtime Deps</span><code>gtk4, libadwaita, gtksourceview5</code></li>
-                </ul>
-                <div class="distro-card-actions">
-                  <a
-                    href="https://aur.archlinux.org/packages/dbased-bin"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="btn btn-primary btn-sm"
-                    style="width: 100%"
-                  >
-                    View on AUR (dbased-bin)
-                  </a>
-                  <a
-                    href="https://github.com/tsndr/dbased/releases/latest"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="btn btn-secondary btn-sm"
-                    style="width: 100%"
-                  >
-                    Download from GitHub Releases
-                  </a>
-                </div>
+          <div class="distro-panel" id="dpanel-arch" role="tabpanel" aria-labelledby="dtab-arch" data-distro-panel="arch">
+            <div class="distro-info">
+              <h3>Arch Linux &amp; Derivatives</h3>
+              <p>Install from the AUR as a prebuilt binary (<code>dbased-bin</code>) or compiled from source (<code>dbased</code>), install the release package directly, or build via the repository <code>PKGBUILD</code>.</p>
+              <div class="distro-links">
+                <a href="https://aur.archlinux.org/packages/dbased-bin" class="btn btn-glass btn-sm" target="_blank" rel="noopener">AUR: dbased-bin</a>
+                <a href="https://aur.archlinux.org/packages/dbased" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">AUR: dbased</a>
+                <a href="https://github.com/tsndr/dbased/blob/main/PKGBUILD" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">PKGBUILD</a>
+                <a href="https://github.com/tsndr/dbased/releases/latest" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">v0.3.5 Releases</a>
               </div>
-
-              <div>
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Option 1 — Install prebuilt binary from AUR (yay / paru)</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="yay -S dbased-bin"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>yay -S dbased-bin   # or: paru -S dbased-bin</code></pre>
+            </div>
+            <div class="distro-commands">
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">AUR prebuilt binary</span>
+                  <button type="button" class="copy-btn" data-copy="yay -S dbased-bin">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Option 2 — Build from source via AUR</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="yay -S dbased"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>yay -S dbased       # or: paru -S dbased</code></pre>
+                <pre><code>yay -S dbased-bin</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">AUR build from source</span>
+                  <button type="button" class="copy-btn" data-copy="yay -S dbased">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Option 3 — Install prebuilt Arch package from Releases</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="sudo pacman -U dbased-*-x86_64.pkg.tar.zst"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>sudo pacman -U dbased-*-x86_64.pkg.tar.zst</code></pre>
+                <pre><code>yay -S dbased</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Prebuilt release package (.pkg.tar.zst)</span>
+                  <button type="button" class="copy-btn" data-copy="sudo pacman -U dbased-*-x86_64.pkg.tar.zst">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Option 4 — Build &amp; install via included PKGBUILD</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="git clone https://github.com/tsndr/dbased.git&#10;cd dbased&#10;make install-arch"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>git clone https://github.com/tsndr/dbased.git
-cd dbased
-make install-arch   # or: makepkg -sfi</code></pre>
+                <pre><code>sudo pacman -U dbased-*-x86_64.pkg.tar.zst</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Build locally from PKGBUILD</span>
+                  <button type="button" class="copy-btn" data-copy="git clone https://github.com/tsndr/dbased.git &amp;&amp; cd dbased &amp;&amp; make install-arch">Copy</button>
                 </div>
+                <pre><code>git clone https://github.com/tsndr/dbased.git &amp;&amp; cd dbased &amp;&amp; make install-arch</code></pre>
               </div>
             </div>
           </div>
 
-          <!-- Debian / Ubuntu Panel -->
-          <div id="distro-deb" class="distro-panel" role="tabpanel">
-            <div class="distro-panel-grid">
-              <div class="distro-info-card">
-                <h4>Debian &amp; Ubuntu (.deb)</h4>
-                <p>Packaged with <code>cargo-deb</code> on Ubuntu 24.04 LTS (GTK 4.14, Libadwaita 1.5) with automatic shared library dependency resolution.</p>
-                <ul class="distro-meta-list">
-                  <li><span>Artifact</span><code>dbased_*_amd64.deb</code></li>
-                  <li><span>Section</span><code>database</code></li>
-                  <li><span>Includes</span><code>Binary, .desktop, SVG Icon, AppStream</code></li>
-                </ul>
-                <a
-                  href="https://github.com/tsndr/dbased/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-primary btn-sm"
-                  style="width: 100%"
-                >
-                  Download .deb from Releases
-                </a>
+          <div class="distro-panel" id="dpanel-debian" role="tabpanel" aria-labelledby="dtab-debian" data-distro-panel="debian" hidden>
+            <div class="distro-info">
+              <h3>Debian, Ubuntu &amp; Pop!_OS</h3>
+              <p>Download the prebuilt <code>.deb</code> package from GitHub Releases and install with <code>apt</code> to pull GTK4, Libadwaita, and GtkSourceView 5 runtime libraries automatically.</p>
+              <div class="distro-links">
+                <a href="https://github.com/tsndr/dbased/releases/latest" class="btn btn-primary btn-sm" target="_blank" rel="noopener">Download .deb (v0.3.5)</a>
               </div>
-
-              <div>
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Install Debian / Ubuntu (.deb) package</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="sudo apt install ./dbased_*_amd64.deb"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>sudo apt install ./dbased_*_amd64.deb</code></pre>
+            </div>
+            <div class="distro-commands">
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Install release .deb package</span>
+                  <button type="button" class="copy-btn" data-copy="sudo apt install ./dbased_*_amd64.deb">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Development libraries (if building from source on Ubuntu / Debian)</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>sudo apt install build-essential cargo rustc pkg-config \
-  libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev</code></pre>
+                <pre><code>sudo apt install ./dbased_*_amd64.deb</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Development libraries (if building from source)</span>
+                  <button type="button" class="copy-btn" data-copy="sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev">Copy</button>
                 </div>
+                <pre><code>sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev</code></pre>
               </div>
             </div>
           </div>
 
-          <!-- Fedora / RHEL Panel -->
-          <div id="distro-rpm" class="distro-panel" role="tabpanel">
-            <div class="distro-panel-grid">
-              <div class="distro-info-card">
-                <h4>Fedora &amp; RHEL (.rpm)</h4>
-                <p>Built with <code>rpmbuild</code> on Fedora 41 with full desktop launcher, scalable icon, and AppStream metadata integration.</p>
-                <ul class="distro-meta-list">
-                  <li><span>Artifact</span><code>dbased-*-1.x86_64.rpm</code></li>
-                  <li><span>Requires</span><code>gtk4, libadwaita, gtksourceview5</code></li>
-                  <li><span>License</span><code>MIT</code></li>
-                </ul>
-                <a
-                  href="https://github.com/tsndr/dbased/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-primary btn-sm"
-                  style="width: 100%"
-                >
-                  Download .rpm from Releases
-                </a>
+          <div class="distro-panel" id="dpanel-fedora" role="tabpanel" aria-labelledby="dtab-fedora" data-distro-panel="fedora" hidden>
+            <div class="distro-info">
+              <h3>Fedora Workstation &amp; RHEL</h3>
+              <p>Install the signed release <code>.rpm</code> directly via <code>dnf</code>, or install the GTK4/Libadwaita development headers to compile locally.</p>
+              <div class="distro-links">
+                <a href="https://github.com/tsndr/dbased/releases/latest" class="btn btn-primary btn-sm" target="_blank" rel="noopener">Download .rpm (v0.3.5)</a>
               </div>
-
-              <div>
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Install Fedora / RHEL (.rpm) package</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="sudo dnf install ./dbased-*.x86_64.rpm"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>sudo dnf install ./dbased-*.x86_64.rpm</code></pre>
+            </div>
+            <div class="distro-commands">
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Install release .rpm package</span>
+                  <button type="button" class="copy-btn" data-copy="sudo dnf install ./dbased-*.x86_64.rpm">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Development libraries (if building from source on Fedora)</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="sudo dnf install cargo rust gtk4-devel libadwaita-devel gtksourceview5-devel"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>sudo dnf install cargo rust gtk4-devel libadwaita-devel gtksourceview5-devel</code></pre>
+                <pre><code>sudo dnf install ./dbased-*.x86_64.rpm</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Development libraries (if building from source)</span>
+                  <button type="button" class="copy-btn" data-copy="sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel gtksourceview5-devel">Copy</button>
                 </div>
+                <pre><code>sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel gtksourceview5-devel</code></pre>
               </div>
             </div>
           </div>
 
-          <!-- Flatpak Panel -->
-          <div id="distro-flatpak" class="distro-panel" role="tabpanel">
-            <div class="distro-panel-grid">
-              <div class="distro-info-card">
-                <h4>Flatpak Bundle</h4>
-                <p>Built against <code>org.gnome.Platform//47</code> with Wayland/X11 sockets, read-only <code>~/.ssh</code> key access, and <code>org.freedesktop.secrets</code> keyring integration.</p>
-                <ul class="distro-meta-list">
-                  <li><span>App ID</span><code>dev.tsndr.dbased</code></li>
-                  <li><span>Runtime</span><code>org.gnome.Platform // 47</code></li>
-                  <li><span>Manifest</span><code>data/dev.tsndr.dbased.flatpak.yml</code></li>
-                </ul>
-                <a
-                  href="https://github.com/tsndr/dbased/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-primary btn-sm"
-                  style="width: 100%"
-                >
-                  Download .flatpak from Releases
-                </a>
+          <div class="distro-panel" id="dpanel-flatpak" role="tabpanel" aria-labelledby="dtab-flatpak" data-distro-panel="flatpak" hidden>
+            <div class="distro-info">
+              <h3>Flatpak Bundle</h3>
+              <p>Sandboxed GNOME runtime bundle under application ID <code>dev.tsndr.dbased</code>. Ideal for immutable desktops like Fedora Silverblue, Bazzite, and NixOS.</p>
+              <div class="distro-links">
+                <a href="https://github.com/tsndr/dbased/releases/latest" class="btn btn-primary btn-sm" target="_blank" rel="noopener">Download .flatpak (v0.3.5)</a>
+                <a href="https://github.com/tsndr/dbased/blob/main/data/dev.tsndr.dbased.flatpak.yml" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Flatpak Manifest</a>
               </div>
-
-              <div>
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Install single-file Flatpak bundle</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="flatpak install --user ./dbased-*-x86_64.flatpak"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>flatpak install --user ./dbased-*-x86_64.flatpak</code></pre>
+            </div>
+            <div class="distro-commands">
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Install user Flatpak bundle</span>
+                  <button type="button" class="copy-btn" data-copy="flatpak install --user ./dbased-*-x86_64.flatpak">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Run via Flatpak</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="flatpak run dev.tsndr.dbased"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>flatpak run dev.tsndr.dbased</code></pre>
+                <pre><code>flatpak install --user ./dbased-*-x86_64.flatpak</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Run DBased</span>
+                  <button type="button" class="copy-btn" data-copy="flatpak run dev.tsndr.dbased">Copy</button>
                 </div>
+                <pre><code>flatpak run dev.tsndr.dbased</code></pre>
               </div>
             </div>
           </div>
 
-          <!-- AppImage & Tarball Panel -->
-          <div id="distro-appimage" class="distro-panel" role="tabpanel">
-            <div class="distro-panel-grid">
-              <div class="distro-info-card">
-                <h4>Portable Linux Formats</h4>
-                <p>Run DBased anywhere without package manager installation using the self-contained GTK4 AppImage, or install the stripped release binary tarball directly.</p>
-                <ul class="distro-meta-list">
-                  <li><span>AppImage</span><code>dbased-*-x86_64.AppImage</code></li>
-                  <li><span>Tarball</span><code>dbased-*-linux-x86_64.tar.gz</code></li>
-                  <li><span>Checksums</span><code>SHA256SUMS included in release</code></li>
-                </ul>
-                <a
-                  href="https://github.com/tsndr/dbased/releases/latest"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-primary btn-sm"
-                  style="width: 100%"
-                >
-                  View All Release Assets
-                </a>
+          <div class="distro-panel" id="dpanel-appimage" role="tabpanel" aria-labelledby="dtab-appimage" data-distro-panel="appimage" hidden>
+            <div class="distro-info">
+              <h3>AppImage &amp; Generic Linux Tarball</h3>
+              <p>Run without installation using the portable AppImage, or extract the release tarball to install the binary, desktop entry, and scalable SVG icon.</p>
+              <div class="distro-links">
+                <a href="https://github.com/tsndr/dbased/releases/latest" class="btn btn-primary btn-sm" target="_blank" rel="noopener">v0.3.5 Releases &amp; SHA256SUMS</a>
               </div>
-
-              <div>
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Run portable AppImage</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="chmod +x dbased-*-x86_64.AppImage &amp;&amp; ./dbased-*-x86_64.AppImage"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>chmod +x dbased-*-x86_64.AppImage &amp;&amp; ./dbased-*-x86_64.AppImage</code></pre>
+            </div>
+            <div class="distro-commands">
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Run portable AppImage</span>
+                  <button type="button" class="copy-btn" data-copy="chmod +x dbased-*-x86_64.AppImage &amp;&amp; ./dbased-*-x86_64.AppImage">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>Install from Generic Linux Tarball (.tar.gz)</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="tar -xzf dbased-*-linux-x86_64.tar.gz &amp;&amp; cd dbased-* &amp;&amp; sudo make install-files"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>tar -xzf dbased-*-linux-x86_64.tar.gz &amp;&amp; cd dbased-* &amp;&amp; sudo make install-files</code></pre>
+                <pre><code>chmod +x dbased-*-x86_64.AppImage &amp;&amp; ./dbased-*-x86_64.AppImage</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Install from generic Linux tarball</span>
+                  <button type="button" class="copy-btn" data-copy="tar -xzf dbased-*-linux-x86_64.tar.gz &amp;&amp; cd dbased-* &amp;&amp; sudo make install-files">Copy</button>
                 </div>
+                <pre><code>tar -xzf dbased-*-linux-x86_64.tar.gz &amp;&amp; cd dbased-* &amp;&amp; sudo make install-files</code></pre>
               </div>
             </div>
           </div>
 
-          <!-- Build from Source Panel -->
-          <div id="distro-source" class="distro-panel" role="tabpanel">
-            <div class="distro-panel-grid">
-              <div class="distro-info-card">
-                <h4>Building from Source</h4>
-                <p>Requires a stable Rust toolchain supporting the <strong>Rust 2024 edition</strong> (<code>rustc &gt;= 1.85</code>) along with GTK 4.14+, Libadwaita 1.5+, and GtkSourceView 5.10+ headers.</p>
-                <ul class="distro-meta-list">
-                  <li><span>Edition</span><code>Rust 2024 (rustc &gt;= 1.85)</code></li>
-                  <li><span>Direct Run</span><code>cargo run --release</code></li>
-                  <li><span>Debug Logs</span><code>RUST_LOG=dbased=debug</code></li>
-                </ul>
-                <a
-                  href="https://github.com/tsndr/dbased"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn-secondary btn-sm"
-                  style="width: 100%"
-                >
-                  Browse Source Repository
-                </a>
+          <div class="distro-panel" id="dpanel-source" role="tabpanel" aria-labelledby="dtab-source" data-distro-panel="source" hidden>
+            <div class="distro-info">
+              <h3>Build from Source</h3>
+              <p>Requires a Rust toolchain supporting Rust 2024 edition (<code>rustc &gt;= 1.85</code>) along with GTK4, Libadwaita, and GtkSourceView 5 development headers.</p>
+              <div class="distro-links">
+                <a href="https://github.com/tsndr/dbased" class="btn btn-glass btn-sm" target="_blank" rel="noopener">GitHub Repository</a>
               </div>
-
-              <div>
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>System-wide installation (/usr/local)</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="git clone https://github.com/tsndr/dbased.git&#10;cd dbased&#10;make build&#10;sudo make install"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>git clone https://github.com/tsndr/dbased.git
-cd dbased
-make build
-sudo make install</code></pre>
+            </div>
+            <div class="distro-commands">
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">System-wide build &amp; install (/usr/local)</span>
+                  <button type="button" class="copy-btn" data-copy="git clone https://github.com/tsndr/dbased.git &amp;&amp; cd dbased &amp;&amp; make build &amp;&amp; sudo make install">Copy</button>
                 </div>
-
-                <div class="cmd-block">
-                  <div class="cmd-block-header">
-                    <span>User-local installation (~/.local, no root required)</span>
-                    <button
-                      type="button"
-                      class="copy-icon-btn"
-                      data-copy="make install-user"
-                    >
-                      <span class="copy-label">Copy</span>
-                    </button>
-                  </div>
-                  <pre class="cmd-pre"><code>make install-user   # Uninstall anytime with: make uninstall-user</code></pre>
+                <pre><code>git clone https://github.com/tsndr/dbased.git &amp;&amp; cd dbased &amp;&amp; make build &amp;&amp; sudo make install</code></pre>
+              </div>
+              <div class="cmd-block">
+                <div class="cmd-head">
+                  <span class="cmd-label">Per-user install (~/.local, no sudo)</span>
+                  <button type="button" class="copy-btn" data-copy="make install-user">Copy</button>
                 </div>
+                <pre><code>make install-user</code></pre>
               </div>
             </div>
           </div>
@@ -909,199 +618,149 @@ sudo make install</code></pre>
       </div>
     </section>
 
-    <!-- Keyboard Shortcuts & Vim Commands -->
-    <section id="shortcuts" class="section">
+    <section id="shortcuts" class="section section-shortcuts" aria-labelledby="shortcuts-title">
       <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Keyboard-Centric Flow</span>
-          <h2 class="section-title">Shortcuts &amp; Vim Command Reference</h2>
-          <p class="section-subtitle">
-            Every core action in DBased—from staging multiline JSONB edits to jumping across foreign keys and running visual SQL selections—is mapped for fast keyboard navigation.
-          </p>
+        <div class="section-head">
+          <p class="section-eyebrow">Keyboard-First Ergonomics</p>
+          <h2 id="shortcuts-title">Built for muscle memory.</h2>
+          <p class="section-subtitle">Every common action maps to crisp GNOME or Vim bindings. Click a group to filter or press matching keys to feel them respond.</p>
         </div>
 
-        <div class="shortcuts-grid">
-          <!-- Card 1: Content Grid -->
-          <div class="shortcut-group-card">
-            <div class="shortcut-group-header">
-              <h3>Content Grid &amp; Navigation</h3>
-              <span class="tech-tag">Spreadsheet</span>
-            </div>
-            <ul class="shortcut-list">
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Commit all staged cell edits (transaction)</span>
-                <span class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>S</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Jump to referenced parent row in FK cell</span>
-                <span class="shortcut-keys"><kbd>Click &gt;</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Navigate back in FK jump history</span>
-                <span class="shortcut-keys"><kbd>Alt</kbd><span>+</span><kbd>Left</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Navigate forward in FK jump history</span>
-                <span class="shortcut-keys"><kbd>Alt</kbd><span>+</span><kbd>Right</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Mouse back / forward history buttons</span>
-                <span class="shortcut-keys"><kbd>Mouse Back / Fwd</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Apply custom SQL predicate in filter bar</span>
-                <span class="shortcut-keys"><kbd>WHERE ...</kbd></span>
-              </li>
-            </ul>
+        <div class="shortcut-filters" role="group" aria-label="Filter shortcuts">
+          <button type="button" class="filter-pill active" data-shortcut-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="filter-pill" data-shortcut-filter="grid" aria-pressed="false">Content Grid</button>
+          <button type="button" class="filter-pill" data-shortcut-filter="inspector" aria-pressed="false">JSONB Inspector</button>
+          <button type="button" class="filter-pill" data-shortcut-filter="sql" aria-pressed="false">SQL Editor</button>
+        </div>
+
+        <div class="keycap-deck" id="keycap-deck">
+          <div class="keycap-card" data-group="grid" data-hotkey="ctrl+s" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">Ctrl</kbd><span class="key-plus">+</span><kbd class="keycap-3d">S</kbd></div>
+            <strong>Commit staged changes</strong>
+            <span>Apply dirty inline edits in a single transaction</span>
+          </div>
+          <div class="keycap-card" data-group="grid" data-hotkey="alt+arrowleft" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">Alt</kbd><span class="key-plus">+</span><kbd class="keycap-3d">&larr;</kbd></div>
+            <strong>FK history back</strong>
+            <span>Return to the previous table &amp; filter state</span>
+          </div>
+          <div class="keycap-card" data-group="grid" data-hotkey="alt+arrowright" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">Alt</kbd><span class="key-plus">+</span><kbd class="keycap-3d">&rarr;</kbd></div>
+            <strong>FK history forward</strong>
+            <span>Step forward through jumped foreign-key records</span>
+          </div>
+          <div class="keycap-card" data-group="grid" data-hotkey=">" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">&gt;</kbd></div>
+            <strong>Jump to foreign key target</strong>
+            <span>Open the referenced parent row in one click</span>
           </div>
 
-          <!-- Card 2: Multiline JSONB / Text Vim Editor -->
-          <div class="shortcut-group-card">
-            <div class="shortcut-group-header">
-              <h3>Multiline Cell Inspector</h3>
-              <span class="tech-tag">Vim Modal</span>
-            </div>
-            <ul class="shortcut-list">
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Open side-by-side JSON/JSONB/TEXT panel</span>
-                <span class="shortcut-keys"><kbd>Expand Icon</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Stage buffer edits &amp; mark cell dirty</span>
-                <span class="shortcut-keys"><kbd>:w</kbd><span>/</span><kbd>:write</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Close multiline editor panel</span>
-                <span class="shortcut-keys"><kbd>:q</kbd><span>/</span><kbd>:quit</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Stage buffer edits &amp; close panel</span>
-                <span class="shortcut-keys"><kbd>:wq</kbd><span>/</span><kbd>:x</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Modal editing motions &amp; text objects</span>
-                <span class="shortcut-keys"><kbd>NORMAL</kbd><kbd>VISUAL</kbd></span>
-              </li>
-            </ul>
+          <div class="keycap-card" data-group="inspector" data-hotkey="escape" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">i</kbd><span class="key-plus">/</span><kbd class="keycap-3d">Esc</kbd></div>
+            <strong>Vim Insert / Normal mode</strong>
+            <span>Toggle modal editing in GtkSourceView 5</span>
+          </div>
+          <div class="keycap-card" data-group="inspector" data-hotkey=":w" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">:w</kbd></div>
+            <strong>Commit JSONB/text cell</strong>
+            <span>Stage multiline cell edits back to the grid</span>
+          </div>
+          <div class="keycap-card" data-group="inspector" data-hotkey=":wq" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">:wq</kbd></div>
+            <strong>Commit &amp; close panel</strong>
+            <span>Stage changes and dismiss the side inspector</span>
+          </div>
+          <div class="keycap-card" data-group="inspector" data-hotkey=":q" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">:q</kbd></div>
+            <strong>Close inspector</strong>
+            <span>Dismiss the side editor and return to grid</span>
           </div>
 
-          <!-- Card 3: SQL Query Editor -->
-          <div class="shortcut-group-card">
-            <div class="shortcut-group-header">
-              <h3>SQL Query Editor</h3>
-              <span class="tech-tag">Vim Modal</span>
-            </div>
-            <ul class="shortcut-list">
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Execute visual selection or full buffer</span>
-                <span class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Enter</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Execute query from Vim command line</span>
-                <span class="shortcut-keys"><kbd>:r</kbd><span>/</span><kbd>:run</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Save SQL buffer to <code>.sql</code> file</span>
-                <span class="shortcut-keys"><kbd>:w</kbd><span>/</span><kbd>:write</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Select query block for partial execution</span>
-                <span class="shortcut-keys"><kbd>v</kbd><span>/</span><kbd>V</kbd></span>
-              </li>
-              <li class="shortcut-row">
-                <span class="shortcut-desc">Export query result set</span>
-                <span class="shortcut-keys"><kbd>CSV</kbd><span>/</span><kbd>JSON</kbd></span>
-              </li>
-            </ul>
+          <div class="keycap-card" data-group="sql" data-hotkey="ctrl+enter" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">Ctrl</kbd><span class="key-plus">+</span><kbd class="keycap-3d">Enter</kbd></div>
+            <strong>Run query or selection</strong>
+            <span>Execute full SQL buffer or highlighted lines</span>
+          </div>
+          <div class="keycap-card" data-group="sql" data-hotkey=":r" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">:r</kbd></div>
+            <strong>Execute SQL buffer</strong>
+            <span>Run query directly from Vim command line</span>
+          </div>
+          <div class="keycap-card" data-group="sql" data-hotkey="v" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">v</kbd></div>
+            <strong>Visual selection execute</strong>
+            <span>Highlight statements with Vim motions before running</span>
+          </div>
+          <div class="keycap-card" data-group="sql" data-hotkey=":w" tabindex="0" role="button">
+            <div class="keycap-keys"><kbd class="keycap-3d">:w</kbd></div>
+            <strong>Save .sql file</strong>
+            <span>Write the active SQL script buffer to disk</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Security & Configuration -->
-    <section id="security" class="section">
+    <section class="section section-cta" aria-labelledby="cta-title">
       <div class="container">
-        <div class="section-header">
-          <span class="section-eyebrow">Configuration &amp; Security</span>
-          <h2 class="section-title">OS Keyring Integration &amp; Clean XDG Storage</h2>
-          <p class="section-subtitle">
-            Connection metadata and sensitive credentials are separated cleanly following Linux desktop standards.
-          </p>
-        </div>
-
-        <div class="arch-grid">
-          <div class="arch-card">
-            <h3>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-blue-bright)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-              D-Bus Secret Service Keyring
-            </h3>
-            <p>
-              Database passwords and SSH passphrases are stored securely in your system keyring via the D-Bus Secret Service API (<code>oo7</code>), compatible out of the box with <strong>GNOME Keyring</strong>, <strong>KeePassXC</strong>, and <strong>KWallet</strong>.
-            </p>
-          </div>
-
-          <div class="arch-card">
-            <h3>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-green-bright)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-              </svg>
-              XDG Bookmarks &amp; 0600 Fallback
-            </h3>
-            <p>
-              Non-sensitive connection profiles live in <code>~/.config/dbased/bookmarks.toml</code>. In headless or minimal setups without a D-Bus Secret Service provider, DBased automatically falls back to <code>~/.config/dbased/.credentials.toml</code> with strict <code>0600</code> permissions.
-            </p>
-          </div>
-
-          <div class="arch-card">
-            <h3>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-amber)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-              </svg>
-              Lightweight Native Footprint
-            </h3>
-            <p>
-              Compiled to a single native binary (~5 MB package size) with Wayland and X11 support via GTK4 and Libadwaita. Control runtime diagnostics anytime via <code>RUST_LOG=dbased=debug</code>.
-            </p>
+        <div class="cta-banner">
+          <h2 id="cta-title">Ready to leave Electron bloat behind?</h2>
+          <p>Install DBased v0.3.5 on Arch, Debian, Fedora, Flatpak, or AppImage and query PostgreSQL or MySQL at native speed.</p>
+          <div class="cta-actions">
+            <a href="#installation" class="btn btn-primary btn-lg">Install DBased</a>
+            <a href="https://github.com/tsndr/dbased" class="btn btn-glass btn-lg" target="_blank" rel="noopener">Star on GitHub</a>
+            <button type="button" class="btn btn-ghost btn-lg" data-open-palette>Open Vim Palette (:)</button>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- Footer -->
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-brand">
-        <svg width="40" height="40" aria-hidden="true"><use href="#dbased-app-logo"></use></svg>
-        <div class="footer-brand-text">
-          <h4>DBased</h4>
-          <p><code>dev.tsndr.dbased</code> · Released under the MIT License</p>
-        </div>
+        <img src="icon.svg" width="28" height="28" alt="">
+        <strong>DBased</strong>
+        <span>dev.tsndr.dbased · MIT License</span>
       </div>
-
-      <div class="footer-links">
-        <a href="https://github.com/tsndr/dbased" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
-        <a href="https://github.com/tsndr/dbased/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-        <a href="https://aur.archlinux.org/packages/dbased-bin" target="_blank" rel="noopener noreferrer">AUR</a>
-        <a href="https://github.com/tsndr/dbased/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a>
-        <a href="https://github.com/tsndr/dbased/blob/main/PKGBUILD" target="_blank" rel="noopener noreferrer">PKGBUILD</a>
-        <a href="https://github.com/tsndr/dbased/blob/main/data/dev.tsndr.dbased.flatpak.yml" target="_blank" rel="noopener noreferrer">Flatpak Manifest</a>
-      </div>
+      <nav class="footer-links" aria-label="Project links">
+        <a href="https://github.com/tsndr/dbased" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/tsndr/dbased/releases/latest" target="_blank" rel="noopener">Releases</a>
+        <a href="https://aur.archlinux.org/packages/dbased-bin" target="_blank" rel="noopener">AUR</a>
+        <a href="https://github.com/tsndr/dbased/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/tsndr/dbased/blob/main/PKGBUILD" target="_blank" rel="noopener">PKGBUILD</a>
+        <a href="https://github.com/tsndr/dbased/blob/main/data/dev.tsndr.dbased.flatpak.yml" target="_blank" rel="noopener">Flatpak</a>
+      </nav>
     </div>
   </footer>
 
-  <!-- Full-Resolution Screenshot Lightbox -->
-  <div id="lightbox" class="lightbox" aria-hidden="true" role="dialog" aria-label="Screenshot Zoom View">
-    <div class="lightbox-content">
-      <button id="lightbox-close" type="button" class="lightbox-close" aria-label="Close enlarged image">&times;</button>
-      <img id="lightbox-img" class="lightbox-img" src="assets/content.png" alt="Enlarged screenshot" />
+  <div id="vim-palette" class="vim-palette" role="dialog" aria-modal="true" aria-labelledby="vim-palette-title" hidden>
+    <div class="modal-backdrop" data-close-palette></div>
+    <div class="vim-palette-dialog">
+      <div class="vim-palette-head">
+        <span class="vim-colon" aria-hidden="true">:</span>
+        <h2 id="vim-palette-title" class="sr-only">Vim Command Palette</h2>
+        <input type="text" id="vim-palette-input" class="vim-palette-input" autocomplete="off" spellcheck="false" placeholder="Jump or run command (install, playground, query, theme, help)...">
+        <kbd class="esc-hint">Esc</kbd>
+      </div>
+      <ul id="vim-palette-list" class="vim-palette-list" role="listbox" aria-label="Available commands"></ul>
+      <div class="vim-palette-foot">↑↓ navigate · Enter execute · Esc close</div>
     </div>
   </div>
 
-  <script src="script.js"></script>
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption" hidden>
+    <div class="modal-backdrop" data-close-lightbox></div>
+    <div class="lightbox-dialog">
+      <div class="lightbox-bar">
+        <span id="lightbox-counter" class="lightbox-counter">1 / 6</span>
+        <p id="lightbox-caption" class="lightbox-caption"></p>
+        <button type="button" id="lightbox-close" class="icon-btn" aria-label="Close gallery">&times;</button>
+      </div>
+      <div class="lightbox-stage">
+        <button type="button" id="lightbox-prev" class="lightbox-nav lightbox-nav--prev" aria-label="Previous screenshot">&lsaquo;</button>
+        <img id="lightbox-img" src="assets/content.png" alt="DBased Content View" width="1440" height="920">
+        <button type="button" id="lightbox-next" class="lightbox-nav lightbox-nav--next" aria-label="Next screenshot">&rsaquo;</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
